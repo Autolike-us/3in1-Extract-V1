@@ -445,5 +445,22 @@ function mkCtx(limit = 100) { return `(()=>{const rows=[];const ctx={opts:{},lim
   }, mkCtx()).catch((e) => String(e));
   check('FB comments: switches "Most relevant" to "All comments" and keeps pressing "View more comments"', Array.isArray(fc3) && fc3.length === 6 && fc3.some((r) => r.author === 'Bo Chen') && fc3.some((r) => r.author === 'Person 33'), JSON.stringify(fc3));
 
+  // ---- 0.5.5: the 0.5.4 retest (Intro drawn late + "Sign up", dates from the hover tooltip, sort control wrapped, photo comments)
+  await load('https://www.facebook.com/NASA', `<div role="main"><h1>NASA</h1><div>28M followers • 52 following</div><div id="intro"><div>· nasa.gov</div></div><div>Sign up</div><div>Links</div></div>`, ...F, 'content/facebook.js');
+  const pi4 = await pg.evaluate(async (mk) => { setTimeout(() => { document.getElementById('intro').innerHTML = '<div>Explore the universe and discover our home planet.</div><div>There\'s space for everybody. ✨</div><div>Government organization</div>'; }, 1500); const { ctx, rows } = eval(mk); await AuroraX.platforms.facebook.tasks.page_info(ctx); return rows; }, mkCtx());
+  check('FB page details: waits for the Intro to draw and never takes "Sign up" as the category', pi4[0].category === 'Government organization' && /^Explore the universe/.test(pi4[0].bio) && !/Sign up|nasa\.gov/.test(pi4[0].bio), JSON.stringify(pi4[0]));
+  await load('https://www.facebook.com/NASA', `<div role="main"><div aria-posinset="1"><a id="d1" href="https://www.facebook.com/NASA/posts/pfbid0CCCCCCCCCCCCCCCCCCCCCCCCCCC"><span>8Mjrptj.com</span></a><div dir="auto">Is this where Santa gets his launch window?</div></div></div><div id="tips"></div>`, ...F, 'content/facebook.js');
+  const tp5 = await pg.evaluate(async (mk) => { const a = document.getElementById('d1'); a.addEventListener('mouseover', () => { setTimeout(() => { document.getElementById('tips').innerHTML = '<div role="tooltip">Wednesday, December 17, 2026 at 10:03 AM</div>'; }, 200); }); a.addEventListener('mouseout', () => { document.getElementById('tips').innerHTML = ''; }); const { ctx, rows } = eval(mk); ctx.opts.media = false; await AuroraX.platforms.facebook.tasks.posts(ctx); return rows; }, mkCtx());
+  check('FB posts: date read from Facebook\'s own tooltip on the date link', tp5[0] && tp5[0].postedAt === 'Wednesday, December 17, 2026 at 10:03 AM' && !('_timeEl' in tp5[0]), JSON.stringify(tp5));
+  await load('https://www.facebook.com/NASA/posts/pfbid0AAA', `<div role="main"><div role="article"><a href="https://www.facebook.com/NASA">NASA</a><div dir="auto">Post text</div>
+    <div role="button" id="sort"><span><span dir="auto">Most relevant</span></span><i></i></div><div id="menu"></div><div id="list">${cmt(41, 'Ann Lee', 'Top comment', '2d')}</div></div></div>`, ...F, 'content/facebook.js');
+  await pg.evaluate((src) => { window.mk = eval(src); }, cmt.toString());
+  const fc5 = await pg.evaluate(async (mk) => {
+    const list = document.getElementById('list');
+    document.getElementById('sort').onclick = () => { document.getElementById('menu').innerHTML = '<div role="menu"><div role="menuitem" id="all"><span>All comments</span><span>Show all comments</span></div></div>'; document.getElementById('all').onclick = () => { document.getElementById('menu').innerHTML = ''; list.insertAdjacentHTML('beforeend', window.mk(42, 'Bo Chen', 'A newer one', '1h').replace('<div dir="auto">A newer one</div>', '<img src="https://x/gif.gif" width="200" height="150">')); }; };
+    const { ctx, rows } = eval(mk); await AuroraX.platforms.facebook.tasks.comments(ctx); return rows;
+  }, mkCtx());
+  check('FB comments: finds the sort control inside its wrapper, switches to All comments, keeps photo/GIF-only comments', fc5.length === 2 && fc5[1].author === 'Bo Chen' && fc5[1].text === '[photo / GIF]', JSON.stringify(fc5));
+
   await browser.close(); done();
 })().catch((e) => { console.error(e); process.exit(1); });
