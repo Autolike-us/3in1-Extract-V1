@@ -11,7 +11,7 @@ const chrome = {
   } },
   declarativeNetRequest: { updateSessionRules: async () => {} },
   tabs: { query: async () => [], create: async () => {}, update: async () => ({}), get: async (id) => (id === 1 ? { id: 1, windowId: 1, url: 'https://www.instagram.com/shop/', status: 'complete' } : { id, windowId: 5, status: 'complete' }), sendMessage: async (id, m) => { calls.push(['msg', id, m.type, m.state]); return { ok: true }; }, onUpdated: { addListener() {}, removeListener() {} } },
-  windows: { update: async () => {}, get: async () => ({ left: 0, top: 0 }), create: async (o) => { calls.push(['create', o.type, o.focused, o.url]); return { id: 5, tabs: [{ id: 42 }] }; }, remove: async (id) => { calls.push(['remove', id]); }, onRemoved: { addListener() {} } },
+  windows: { update: async (id, o) => { calls.push(['focus', id, !!(o && o.focused)]); }, get: async () => ({ left: 0, top: 0 }), create: async (o) => { calls.push(['create', o.type, o.focused, o.url]); return { id: 5, tabs: [{ id: 42 }] }; }, remove: async (id) => { calls.push(['remove', id]); }, onRemoved: { addListener() {} } },
 };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'background.js'), 'utf8'), { chrome, setTimeout, clearTimeout, console, Date, Math, JSON, Promise, Array, Object, String });
 const send = (m) => new Promise((r) => listener(m, {}, r));
@@ -33,10 +33,17 @@ const send = (m) => new Promise((r) => listener(m, {}, r));
   assert(started.ok, 'run started');
   const run = store.runs.find((r) => r.id === started.runId);
   assert.equal(run.tabId, 42, 'work runs in the new window'); assert.equal(run.originTabId, 1, 'user tab remembered');
-  assert(calls.some((c) => c[0] === 'create' && c[1] === 'popup' && c[2] === false && c[3] === 'https://www.instagram.com/shop/'), 'opened an unfocused popup window on the same page');
+  assert(calls.some((c) => c[0] === 'create' && c[1] === 'popup' && c[2] === true && c[3] === 'https://www.instagram.com/shop/'), 'opened the popup window in front (a covered window is paused by Chrome)');
+  assert(!calls.some((c) => c[0] === 'focus' && c[1] === 1), 'does not push the run window behind the user window');
   assert(calls.some((c) => c[0] === 'msg' && c[1] === 42 && c[2] === 'start'), 'start sent to the new window');
   assert(!calls.some((c) => c[0] === 'msg' && c[1] === 1 && c[2] === 'start'), 'user tab is never started');
   assert(calls.some((c) => c[0] === 'msg' && c[1] === 1 && c[2] === 'hud' && c[3] === 'start'), 'progress card sent to the user tab');
+  // the run window got covered: it is brought to the front once by itself, and the card in the user tab gets a "Show" button
+  await send({ type: 'hidden', runId: started.runId }); await send({ type: 'hidden', runId: started.runId });
+  assert.equal(calls.filter((c) => c[0] === 'focus' && c[1] === 5).length, 1, 'raised the hidden run window once only');
+  assert(calls.some((c) => c[0] === 'msg' && c[1] === 1 && c[2] === 'hud' && c[3] === 'hidden'), 'card told the run window is hidden');
+  await send({ type: 'showWorker', runId: started.runId });
+  assert.equal(calls.filter((c) => c[0] === 'focus' && c[1] === 5).length, 2, 'Show button brings the run window to the front');
   await send({ type: 'done', runId: started.runId, count: 3, stopped: false, error: null });
   await new Promise((r) => setTimeout(r, 1900));
   assert(calls.some((c) => c[0] === 'msg' && c[1] === 1 && c[3] === 'done'), 'user tab told it finished');

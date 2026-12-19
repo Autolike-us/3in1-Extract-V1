@@ -372,5 +372,46 @@ function mkCtx(limit = 100) { return `(()=>{const rows=[];const ctx={opts:{},lim
   const sn = await pg.evaluate(() => AuroraX.snapshot());
   check('page probe is structure-only (counts, no text)', typeof sn.counts['role=dialog'] === 'number' && !JSON.stringify(sn).includes('Ann Lee'));
 
+  // ---- 0.5.2: fixes from the browser-agent test round (NASA page, IG lists, hashtag search)
+  const FB_TIMELINE = `<div role="banner"><div aria-label="Notifications"><div role="article"><a href="https://www.facebook.com/notifications/?x=1">Someone commented</a><div dir="auto">a notification line</div></div></div></div>
+  <div role="main"><h1>NASA - National Aeronautics and Space Administration</h1>
+   <div><span>Intro</span><div>Explore the universe and discover our home planet.</div><div>Page · Government organization</div><div>28M followers</div></div>
+   <div aria-posinset="1"><a href="https://www.facebook.com/NASA/photos/a.1/999/">photo</a><a href="https://www.facebook.com/NASA/posts/pfbid0AAA?__cft__[0]=z"><span>2h</span></a>
+     <div data-ad-preview="message"><div dir="auto">Are you seeking an extra bit of space cheer this season?</div></div>
+     <div aria-label="All reactions: 4.5K"></div><div aria-label="312 comments"></div><div aria-label="98 shares"></div>
+     <div role="article" aria-label="Comment by Pat"><a href="https://www.facebook.com/pat">Pat</a><a href="https://www.facebook.com/NASA/posts/pfbid0AAA?comment_id=77">1h</a><div dir="auto">So cool!</div></div></div>
+   <div aria-posinset="2"><a href="https://www.facebook.com/NASA/posts/pfbid0BBB"><span>5h</span></a><div dir="auto">Is this where Santa gets his launch window?</div></div>
+   <div aria-posinset="3"><a href="https://www.facebook.com/permalink.php?story_fbid=pfbid0AAA&id=1">again</a><div dir="auto">Are you seeking an extra bit of space cheer this season?</div></div>
+  </div>`;
+  await load('https://www.facebook.com/NASA', FB_TIMELINE, ...F, 'content/facebook.js');
+  const tl = await run('facebook', 'posts');
+  check('FB posts: only feed posts — no notifications, no comment cards, no repeat of the same post under another link', tl.length === 2 && tl.every((r) => !/notifications|comment_id/.test(r.url)), JSON.stringify(tl.map((r) => r.url)));
+  check('FB posts: the post link is the post (not a photo inside it), keyed by pfbid', tl[0].url === 'https://www.facebook.com/NASA/posts/pfbid0AAA' && tl[0].id === 'pfbid0AAA');
+  check('FB posts: counts read from labels (All reactions / comments / shares)', tl[0].reactions === 4500 && tl[0].comments === 312 && tl[0].shares === 98, JSON.stringify(tl[0]));
+  check('FB posts: on a page timeline the author is the page', tl[1].author === 'NASA - National Aeronautics and Space Administration');
+  const pi = await run('facebook', 'page_info');
+  check('FB page details: category and bio from the Intro box when the page head has none', pi[0].category === 'Government organization' && /Explore the universe/.test(pi[0].bio), JSON.stringify(pi[0]));
+
+  const FB_NEW_COMMENTS = `<div role="main"><div><a href="https://www.facebook.com/NASA">NASA</a><div dir="auto">The post text</div><div role="button">107 comments</div></div>
+   <div id="list"></div></div>`;
+  await load('https://www.facebook.com/NASA/posts/pfbid0AAA', FB_NEW_COMMENTS, ...F, 'content/facebook.js');
+  const fc = await pg.evaluate(async (mk) => {
+    const btn = [...document.querySelectorAll('[role=button]')].find((b) => /107 comments/.test(b.textContent));
+    btn.addEventListener('click', () => { document.getElementById('list').innerHTML = ['Ann|First!', 'Ben|Great picture', 'Cy|Wow'].map((x) => { const [n, t] = x.split('|'); return `<div><div><a href="https://www.facebook.com/${n.toLowerCase()}">${n}</a><div dir="auto">${t}</div></div><div><span>3h</span><div role="button">Like</div><div role="button">Reply</div></div></div>`; }).join(''); });
+    const { ctx, rows } = eval(mk); await AuroraX.platforms.facebook.tasks.comments(ctx); return rows;
+  }, mkCtx());
+  check('FB comments: opens the "107 comments" list and reads comments drawn without role=article (by their Reply button)', fc.length === 3 && fc[0].author === 'Ann' && fc[0].text === 'First!' && fc[2].text === 'Wow', JSON.stringify(fc));
+
+  await load('https://www.instagram.com/x', '', ...F, 'content/instagram.js');
+  const igt = await pg.evaluate(() => ['/explore/search/keyword/?q=%23nasaroman', '/explore/tags/nasaroman/', '/explore/search/keyword/?q=space%20pics'].map((p) => AuroraX.platforms.instagram.detect(new URL('https://www.instagram.com' + p))));
+  check('IG hashtag: detected on the new search page (?q=%23tag) and the old tags page', igt[0].primary === 'hashtag' && igt[0].label === '#nasaroman' && igt[1].primary === 'hashtag' && igt[2].primary !== 'hashtag');
+
+  await load('https://www.instagram.com/shop/', `<div role="dialog"><h1>Followers</h1><div style="overflow-y:auto;height:100px">
+    <div class="row"><div><div><div><a href="/ann/"><img src="https://x/a.jpg"></a></div><div><div><div><a href="/ann/">ann</a></div></div><span>Ann Lee</span></div></div></div><div><button>Remove</button></div></div>
+    <div class="row"><div><div><div><a href="/bo/"><img src="https://x/b.jpg"></a></div><div><div><div><a href="/bo/">bo</a></div></div><span>Bo Chen</span></div></div></div><div><button>Remove</button></div></div>
+  </div></div>`, ...F, 'content/instagram.js');
+  const igf = await pg.evaluate(async () => { const rows = []; const ctx = { opts: {}, limit: 50, stopped: () => false, count: () => rows.length, pause: () => Promise.resolve(), log() {}, progress() {}, emit(r) { for (const x of [].concat(r)) rows.push(x); return 1; } }; window.fetch = async () => { throw new Error('no API'); }; await AuroraX.platforms.instagram.tasks.followers(ctx); return rows; });
+  check('IG followers: full name is read from the whole row (deeply nested layout)', igf.length === 2 && igf[0].name === 'Ann Lee' && igf[1].name === 'Bo Chen', JSON.stringify(igf));
+
   await browser.close(); done();
 })().catch((e) => { console.error(e); process.exit(1); });

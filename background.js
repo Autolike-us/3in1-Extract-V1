@@ -69,14 +69,18 @@ const waitLoaded = async (tabId) => {
 const hud = async (run, payload) => { if (run && run.originTabId != null) { try { await chrome.tabs.sendMessage(run.originTabId, { aurora: true, type: 'hud', runId: run.id, label: run.label, ...payload }); } catch (_) {} } };
 
 /** The work happens in a small window of its own: the user's tab stays exactly where it is, and Chrome keeps a visible window loading. */
+const raised = new Set(); // runs whose hidden window we already brought to the front once
 async function openWorker(url, originTabId) {
   const origin = await chrome.tabs.get(originTabId);
   let left, top;
-  try { const from = await chrome.windows.get(origin.windowId); left = Math.max(0, (from.left || 0) + 80); top = Math.max(0, (from.top || 0) + 80); } catch (_) {}
-  const w = await chrome.windows.create({ url, type: 'popup', focused: false, width: 820, height: 720, left, top });
+  // In front, at the right-hand side of your window. Chrome pauses a window that is completely covered by another one
+  // (Facebook / Instagram then stop loading), so the run's window must stay on top, or at least partly visible.
+  try { const from = await chrome.windows.get(origin.windowId); left = Math.max(0, (from.left || 0) + Math.max(0, (from.width || 1300) - 860)); top = Math.max(0, (from.top || 0) + 60); } catch (_) {}
+  let w;
+  try { w = await chrome.windows.create({ url, type: 'popup', focused: true, width: 820, height: 720, left, top }); }
+  catch (_) { w = await chrome.windows.create({ url, type: 'popup', focused: true, width: 820, height: 720 }); } // that spot is off the screen
   const tabId = w.tabs && w.tabs[0] && w.tabs[0].id;
   if (tabId == null) throw new Error('no tab in the new window');
-  try { await chrome.windows.update(origin.windowId, { focused: true }); } catch (_) {}
   await waitLoaded(tabId);
   return { tabId, windowId: w.id };
 }
@@ -157,6 +161,15 @@ chrome.runtime.onMessage.addListener((msg, sender, send) => {
         if (r && r.windowId != null) setTimeout(() => closeWorker(r), 1500);
         return;
       }
+      case 'hidden': { // the run's window got covered or minimized: bring it to the front once by itself, then leave it to the button on the card
+        const r = (await get('runs', [])).find((x) => x.id === msg.runId);
+        if (r && r.windowId != null) {
+          if (!raised.has(r.id)) { raised.add(r.id); try { await chrome.windows.update(r.windowId, { focused: true, state: 'normal' }); } catch (_) {} await logBg('info', 'run window was hidden — brought it to the front'); }
+          hud(r, { state: 'hidden', count: r.count || 0 });
+        }
+        return send({});
+      }
+      case 'showWorker': { const r = (await get('runs', [])).find((x) => x.id === msg.runId); if (r && r.windowId != null) { try { await chrome.windows.update(r.windowId, { focused: true, state: 'normal' }); } catch (_) {} } return send({ ok: true }); }
       case 'startRun': return send(await startRun(msg));
       case 'stopRun': { const r = (await get('runs', [])).find((x) => x.id === msg.runId); if (r) { try { await chrome.tabs.sendMessage(r.tabId, { aurora: true, type: 'stop' }); } catch (_) {} } return send({ ok: true }); }
       case 'pauseRun': { const r = (await get('runs', [])).find((x) => x.id === msg.runId); if (r) { try { await chrome.tabs.sendMessage(r.tabId, { aurora: true, type: 'pause', on: msg.on }); } catch (_) {} await updateRun(msg.runId, { status: msg.on ? 'paused' : 'running' }); } return send({ ok: true }); }

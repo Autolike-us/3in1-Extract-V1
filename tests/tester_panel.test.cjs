@@ -28,7 +28,8 @@ const check = (name, ok, extra) => { if (!ok) { console.error('FAIL ' + name, ex
     check('the panel shows rows, duplicates and how full each column is', /ROWS: 2/.test(summary) && /DUPLICATES: 0/.test(summary) && /\/2/.test(summary), summary);
     check('the first rows are readable on the page', /Road bike/.test(table), table);
     check('the debug log is on the page to copy', /start facebook/.test(log) && /finished: 2 rows/.test(log), log.slice(0, 300));
-    const pops = ctx.pages().filter((p) => /facebook/.test(p.url()));
+    // the run window closes by itself 1.5 s after the run ends
+    let pops = []; for (let i = 0; i < 25; i++) { pops = ctx.pages().filter((p) => /facebook/.test(p.url())); if (pops.length === 1) break; await page.waitForTimeout(200); }
     check('the small run window closed after the run and shows no panel of its own', pops.length === 1, pops.map((p) => p.url()));
   } finally { await ctx.close(); }
   console.log('tester panel test passed');
