@@ -424,5 +424,26 @@ function mkCtx(limit = 100) { return `(()=>{const rows=[];const ctx={opts:{},lim
   const pi2 = await run('facebook', 'page_info');
   check('FB page details: category split over two lines and an Intro in a second main area', pi2[0].category === 'Government organization' && /Explore the universe/.test(pi2[0].bio), JSON.stringify(pi2[0]));
 
+  // ---- 0.5.4: the 0.5.3 retest (NASA intro without "Intro"/"Page ·", post times from page data, All comments + view more)
+  await load('https://www.facebook.com/NASA', `<div role="main"><h1>NASA - National Aeronautics and Space Administration</h1><div>28M followers • 52 following</div>
+    <div>Explore the universe and discover our home planet.</div><div>There's space for everybody. ✨</div><div>Government organization</div><div>Links</div><a href="https://l.facebook.com/l.php?u=https%3A%2F%2Fnasa.gov">nasa.gov</a><div>Contact info</div><a href="mailto:public-inquiries@hq.nasa.gov">public-inquiries@hq.nasa.gov</a></div>`, ...F, 'content/facebook.js');
+  const pi3 = await run('facebook', 'page_info');
+  check('FB page details: newer layout — bio lines and category under the followers line', pi3[0].category === 'Government organization' && /^Explore the universe[\s\S]*everybody/.test(pi3[0].bio), JSON.stringify(pi3[0]));
+  await load('https://www.facebook.com/NASA', `<script type="application/json">{"node":{"creation_time":1766000000,"url":"https:\/\/www.facebook.com\/NASA\/posts\/pfbid0AAAAAAAAAAAAAAAAAAAAAAAAAAA"}}</script>
+    <div role="main"><div aria-posinset="1"><a href="https://www.facebook.com/NASA/posts/pfbid0AAAAAAAAAAAAAAAAAAAAAAAAAAA"><span>8Mjrptj.com</span></a><div dir="auto">Are you seeking an extra bit of space cheer?</div></div>
+    <div aria-posinset="2"><a href="https://www.facebook.com/NASA/posts/pfbid0BBBBBBBBBBBBBBBBBBBBBBBBBBB"><span>9HlAYXfw7.com</span></a><div dir="auto">Is this where Santa gets his launch window?</div></div></div>`, ...F, 'content/facebook.js');
+  const tp4 = await run('facebook', 'posts');
+  check('FB posts: date from Facebook\'s own page data; scrambled on-screen dates are never used', tp4[0].postedAt === new Date(1766000000 * 1000).toISOString() && tp4[1].postedAt === '', JSON.stringify(tp4.map((r) => r.postedAt)));
+  await load('https://www.facebook.com/NASA/posts/pfbid0AAA', `<div role="main"><div role="article"><a href="https://www.facebook.com/NASA">NASA</a><div dir="auto">Post text</div>
+    <div role="button" id="sort">Most relevant</div><div id="menu"></div><div id="list">${cmt(21, 'Ann Lee', 'Top comment', '2d')}</div><div role="button" id="more">View more comments</div></div></div>`, ...F, 'content/facebook.js');
+  await pg.evaluate((src) => { window.mk = eval(src); }, cmt.toString());
+  const fc3 = await pg.evaluate(async (mk) => {
+    const list = document.getElementById('list');
+    document.getElementById('sort').onclick = () => { document.getElementById('menu').innerHTML = '<div role="menu"><div role="menuitem" id="all">All comments<span>Show all comments, including potential spam.</span></div></div>'; document.getElementById('all').onclick = () => { document.getElementById('sort').textContent = 'All comments'; document.getElementById('menu').innerHTML = ''; list.insertAdjacentHTML('beforeend', window.mk(22, 'Bo Chen', 'A newer one', '1h')); }; };
+    let n = 30; document.getElementById('more').onclick = () => { list.insertAdjacentHTML('beforeend', window.mk(n, 'Person ' + n, 'Comment number ' + n, '3h')); n++; if (n > 33) document.getElementById('more').remove(); };
+    const { ctx, rows } = eval(mk); await AuroraX.platforms.facebook.tasks.comments(ctx); return rows;
+  }, mkCtx()).catch((e) => String(e));
+  check('FB comments: switches "Most relevant" to "All comments" and keeps pressing "View more comments"', Array.isArray(fc3) && fc3.length === 6 && fc3.some((r) => r.author === 'Bo Chen') && fc3.some((r) => r.author === 'Person 33'), JSON.stringify(fc3));
+
   await browser.close(); done();
 })().catch((e) => { console.error(e); process.exit(1); });

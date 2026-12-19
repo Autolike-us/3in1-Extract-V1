@@ -9,6 +9,23 @@
   const VIDEOS = {};
   const RANK = { hd_src_no_ratelimit: 6, hd_src: 5, browser_native_hd_url: 5, playable_url_quality_hd: 4, sd_src_no_ratelimit: 3, browser_native_sd_url: 3, sd_src: 2, progressive_url: 2, playable_url: 1 };
   const addVideo = (id, url, q) => { if (id && url && (!VIDEOS[id] || VIDEOS[id].q < q)) VIDEOS[id] = { url, q }; };
+  const TIMES = {}; // post id (pfbid / number) -> creation time (unix seconds), from Facebook's own page data
+  document.addEventListener('aurora-fb-times', (e) => { try { Object.assign(TIMES, JSON.parse(e.detail)); } catch (_) {} });
+  /** Same for the data inlined in the page when it first loaded (the first posts). */
+  const timeScanned = new WeakSet();
+  function scanTimes() {
+    for (const sc of document.scripts) {
+      if (timeScanned.has(sc)) continue; timeScanned.add(sc);
+      const t = sc.textContent || ''; if (t.indexOf('creation_time') < 0) continue;
+      const re = /"creation_time":(\d{10})/g; let m;
+      while ((m = re.exec(t))) {
+        const a = Math.max(0, m.index - 4000), win = t.slice(a, m.index + 4000);
+        let best = null, bd = 1e9; const idRe = /(pfbid0\w{20,})|\\?\/posts\\?\/(\d{8,})|"post_id":"(\d{8,})"/g; let k;
+        while ((k = idRe.exec(win))) { const d = Math.abs(a + k.index - m.index); if (d < bd) { bd = d; best = k[1] || k[2] || k[3]; } }
+        if (best && !TIMES[best]) TIMES[best] = Number(m[1]);
+      }
+    }
+  }
   document.addEventListener('aurora-fb-media', (e) => { try { for (const v of JSON.parse(e.detail)) addVideo(v.id, v.url, v.q); } catch (_) {} });
   document.dispatchEvent(new CustomEvent('aurora-fb-replay'));
   const scanned = new WeakSet();
@@ -105,7 +122,7 @@
   }
 
   /* ---------- helpers ---------- */
-  const TIME_RE = /^(\d+\s?(s|m|h|d|w|y|sec|min|mins|hr|hrs|hour|hours|day|days|week|weeks|wk|wks|yr|yrs|year|years)( ago)?|just now|yesterday|\w+ \d{1,2}(, \d{4})?( at [\d:]+\s?[AP]M)?)$/i;
+  const TIME_RE = /^(\d+\s?(s|m|h|d|w|y|sec|min|mins|hr|hrs|hour|hours|day|days|week|weeks|wk|wks|yr|yrs|year|years)( ago)?|just now|yesterday|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}(, \d{4})?( at [\d:]+\s?[AP]M)?)$/i;
   /** A comment's own id from a link: reply_comment_id wins over comment_id (Facebook puts both on a reply). Base64 ids are decoded. */
   function commentIdOf(href) {
     let u; try { u = new URL(href, location.href); } catch (_) { return ''; }
@@ -150,7 +167,7 @@
     if (!text) text = A.qa('div[dir="auto"]', art).map(A.txt).sort((a, b) => b.length - a.length)[0] || '';
     // the post's date: on its own link first; never a comment's date ("2h" under a comment links to ?comment_id=…)
     const inComment = (e) => { const c = e.closest('[role="article"]'); return (c && c !== art && art.contains(c)) || /comment_id/.test((e.closest('a') || e).getAttribute('href') || ''); };
-    const times = [link, ...A.qa('a[href] , a[aria-label], a[role="link"] span', art)].filter((e) => e && !inComment(e) && (e.tagName !== 'A' || POST_HREF.test(e.getAttribute('href') || '') || e.hasAttribute('aria-label'))).map((e) => e.getAttribute('aria-label') || A.txt(e)).filter((t) => /^(\d+\s?[smhdwy]|just now|yesterday|\w+ \d{1,2}(, \d{4})?|\d+ (sec|min|hour|day|week|month|year))/i.test(t));
+    const times = [link, ...A.qa('a[href] , a[aria-label], a[role="link"] span', art)].filter((e) => e && !inComment(e) && (e.tagName !== 'A' || POST_HREF.test(e.getAttribute('href') || '') || e.hasAttribute('aria-label'))).map((e) => e.getAttribute('aria-label') || A.txt(e)).filter((t) => TIME_RE.test(String(t).trim()) || /^\d+ (sec|min|hour|day|week|month|year)s? ago$/i.test(String(t).trim()));
     const reactions = A.q('[aria-label*="reaction" i], [aria-label^="Like:" i], [aria-label*="like" i]', art);
     /* counts are often only in aria-labels ("1.2K comments", "345 shares", "All reactions: 4.5K") */
     const labels = A.qa('[aria-label]', art).map((e) => e.getAttribute('aria-label') || '').join('\n');
@@ -177,7 +194,7 @@
     return {
       _diag: diag, id: url || undefined, url, ...(vids.length ? { videoIds: vids } : {}), ...(videoMissing ? { videoMissing: true } : {}),
       author: A.txt(authorEl) || pageName(), authorUrl: authorEl && authorEl.href ? A.abs(authorEl.href.split('?')[0]) : '',
-      text, postedAt: times[0] || '',
+      text, postedAt: (url && TIMES[postKey(url)] ? new Date(TIMES[postKey(url)] * 1000).toISOString() : '') || times[0] || '',
       reactions: (reactions ? A.parseCount(reactions.getAttribute('aria-label')) || A.parseCount(A.txt(reactions)) : null) || (reactLine ? A.parseCount(reactLine) : null) || numAfter(/all reactions:?\s*([\d.,]+\s?[KkMm]?)/i) || numAfter(/([\d.,]+\s?[KkMm]?)\s+reactions?/i),
       comments: numAfter(/([\d.,KkMm]+)\s+comments?/i), shares: numAfter(/([\d.,KkMm]+)\s+shares?/i),
       emailsInText: c.emails, phonesInText: c.phones, media,
@@ -229,7 +246,7 @@
     scanScripts();
     log('info', `video addresses known at start: ${Object.keys(VIDEOS).length}`);
     await A.scrollCollect(ctx, () => {
-      scanScripts();
+      scanScripts(); scanTimes();
       let empty = 0, dup = 0, late = 0;
       const fresh = [];
       const arts = articleList();
@@ -247,6 +264,7 @@
       }
       pull++;
       if (pull === 1 && arts[0]) log('info', 'first post card (for diagnosis)', cardSketch(arts[0]));
+      if (pull === 3) log('info', `post times known from page data: ${Object.keys(TIMES).length}; dated rows so far: ${fresh.filter((r) => r.postedAt).length}/${fresh.length}`);
       if (pull <= 3 || pull % 5 === 0 || !fresh.length) log('info', `pull ${pull}: hidden=${document.hidden} articles=${arts.length} permalinkCards=${cards.length} new=${fresh.length} empty=${empty} dup=${dup}${slow ? ' late=' + late : ''}`);
       return fresh;
     }, { async: true, process: async (fresh) => {
@@ -294,18 +312,35 @@
       const opener = A.qa('[role="button"], span[dir="auto"]', scope).find((e) => /^[\d.,]+\s?[KkMm]?\s+comments?$/i.test(A.txt(e)));
       if (opener) { log('info', 'comments: opening the comments list'); try { (opener.closest('[role="button"]') || opener).click(); } catch (_) {} await A.sleep(2000); }
     }
+    /* Facebook shows "Most relevant" comments first (a short list). Switch the list to "All comments". */
+    const sorter = A.qa('[role="button"], [aria-haspopup]', scope).find((e) => /^(most relevant|newest|top comments|all comments)$/i.test(A.txt(e)));
+    if (sorter && !/^all comments$/i.test(A.txt(sorter))) {
+      try { sorter.click(); } catch (_) {}
+      let item = null;
+      for (let i = 0; i < 12 && !item; i++) { await A.sleep(300); item = A.qa('[role="menuitem"], [role="menuitemradio"], [role="option"], [role="menu"] [role="button"]').find((e) => /^all comments/i.test(A.txt(e))); }
+      if (item) { try { item.click(); } catch (_) {} await A.sleep(2500); log('info', 'comments: switched the list to "All comments"'); }
+      else { log('warn', 'comments: could not switch to "All comments" — reading the comments Facebook shows'); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); }
+    } else log('info', `comments: list order ${sorter ? '"' + A.txt(sorter) + '"' : 'control not found'}`);
+    const clicked = new WeakMap(); let clicks = 0; // Facebook may reuse the same button for the next batch: press again after a few seconds
+    const MORE = /^(view|see) (more|previous|all|\d+ more|\d+ previous)\b.*(comments?|repl(y|ies))|^view (all )?\d+ repl(y|ies)|^\d+ repl(y|ies)$|^(more|previous) comments|^.+ replied\b.*repl(y|ies)/i;
     const clickMore = () => {
+      const c0 = clicks;
       for (const b of A.qa('[role="button"], span[dir="auto"]', scope)) {
-        const t = A.txt(b).toLowerCase();
-        if (/^(view|see) (more|\d+ more|all)\b.*(comments|replies)|^view \d+ repl|^(more|previous) comments/.test(t)) { try { b.click(); } catch (_) {} }
+        const t = A.txt(b);
+        if (t.length > 60 || !MORE.test(t)) continue;
+        const btn = b.closest('[role="button"]') || b;
+        if (Date.now() - (clicked.get(btn) || 0) < 1500) continue; clicked.set(btn, Date.now()); clicks++;
+        try { btn.click(); } catch (_) {}
       }
+      return clicks > c0;
     };
+    let pressed = false;
     const seen = new Set(), skip = { noAuthor: 0, noText: 0, dup: 0 };
     let pulls = 0;
     // on a post's own page the comments often scroll inside a box, not the page
     const boxScroller = () => { const b = A.qa('[role="article"][aria-label*="omment" i]', scope).pop(); for (let el = b && b.parentElement; el && el !== document.body; el = el.parentElement) { if (el.scrollHeight > el.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return el; } return null; };
     await A.scrollCollect(ctx, () => {
-      clickMore();
+      pressed = clickMore();
       let added = 0;
       let boxes = A.qa('[role="article"][aria-label*="omment" i], [role="article"] [role="article"]', scope);
       if (!boxes.length) boxes = commentBoxes(scope);
@@ -327,9 +362,9 @@
         const post = location.href.split('?')[0];
         added += ctx.emit({ id: key, author, authorUrl: authorEl ? A.abs(authorEl.href.split('?')[0]) : '', text: body, postedAt: t, url: cid ? post + '?comment_id=' + encodeURIComponent(cid) : post });
       }
-      if (pulls <= 3) log('info', `comments read: ${added} new, skipped ${JSON.stringify(skip)}`);
+      if (pulls <= 3 || pulls % 10 === 0) log('info', `comments read: ${added} new, skipped ${JSON.stringify(skip)}, "view more" pressed ${clicks}`, pulls === 2 ? JSON.stringify(A.qa('[role="button"]', scope).map(A.txt).filter((t) => t && t.length < 50 && /comment|repl|more|previous/i.test(t)).slice(0, 12)) : '');
       ctx.progress(); return added;
-    }, { patience: 6, container: boxScroller });
+    }, { patience: 8, container: boxScroller, async: true, process: async (n) => { if (pressed) await A.sleep(1800); return n; } });
   }
 
   async function groupMembers(ctx) {
@@ -412,9 +447,26 @@
     const L = allText.split('\n').map((x) => x.trim()).filter(Boolean);
     const J = L.join('\n');
     const cm = J.match(/(?:^|\n)(?:Page|Profile|Página|Perfil)\s*(?:\n\s*)?[·•]\s*(?:\n\s*)?([^\n·•]{2,80})/i);
-    const cat = cm ? cm[1] : '';
+    let cat = cm ? cm[1] : '';
     const intro = L.findIndex((x) => /^(intro|presentación|présentation)$/i.test(x));
-    const introBio = intro >= 0 && L[intro + 1] && !/^(Page|Profile|Página|Perfil)\b/i.test(L[intro + 1]) && !/^[·•]/.test(L[intro + 1]) && L[intro + 1].length > 3 ? L[intro + 1] : '';
+    let introBio = intro >= 0 && L[intro + 1] && !/^(Page|Profile|Página|Perfil)\b/i.test(L[intro + 1]) && !/^[·•]/.test(L[intro + 1]) && L[intro + 1].length > 3 ? L[intro + 1] : '';
+    /* Newer page layout (seen on NASA): no "Intro" title and no "Page ·". Under "28M followers • 52 following" come the bio
+       line(s), then the category on its own line, then "Links" / "Contact info". */
+    if (!cat || !introBio) {
+      const f = L.findIndex((x) => /\bfollowers?\b/i.test(x) && x.length < 80);
+      const SECTION = /^(links|contact info|details|websites and social links|basic info|photos|videos|reels|posts|about|mentions|reviews|more|see all|page transparency|featured|events|following|followers|message|follow|like|search|intro)$/i;
+      if (f >= 0) {
+        const block = [];
+        for (let i = f + 1; i < L.length && block.length < 8 && !SECTION.test(L[i]); i++) block.push(L[i]);
+        const end = f + 1 + block.length;
+        if (block.length && SECTION.test(L[end] || '')) {
+          const last = block[block.length - 1];
+          const catLike = last.length <= 50 && !/[.!?✨]$/.test(last) && !/https?:|@|\d{3}/.test(last);
+          if (!cat && catLike) cat = last;
+          if (!introBio) introBio = (catLike ? block.slice(0, -1) : block).join('\n');
+        }
+      }
+    }
     if (!cat || !introBio) ctx.log && ctx.log('info', `page details: category ${cat ? 'found' : 'NOT found'}, bio ${introBio ? 'found' : 'NOT found'} (main areas: ${A.qa('[role="main"]').length})`, JSON.stringify((intro >= 0 ? L.slice(intro, intro + 10) : L.filter((x) => /[·•]|intro/i.test(x)).slice(0, 10)).map((x) => x.slice(0, 50))));
     ctx.emit({
       id: location.pathname + location.search, name, url: location.href.split('?')[0],
