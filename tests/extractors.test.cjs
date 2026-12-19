@@ -433,7 +433,7 @@ function mkCtx(limit = 100) { return `(()=>{const rows=[];const ctx={opts:{},lim
     <div role="main"><div aria-posinset="1"><a href="https://www.facebook.com/NASA/posts/pfbid0AAAAAAAAAAAAAAAAAAAAAAAAAAA"><span>8Mjrptj.com</span></a><div dir="auto">Are you seeking an extra bit of space cheer?</div></div>
     <div aria-posinset="2"><a href="https://www.facebook.com/NASA/posts/pfbid0BBBBBBBBBBBBBBBBBBBBBBBBBBB"><span>9HlAYXfw7.com</span></a><div dir="auto">Is this where Santa gets his launch window?</div></div></div>`, ...F, 'content/facebook.js');
   const tp4 = await run('facebook', 'posts');
-  check('FB posts: date from Facebook\'s own page data; scrambled on-screen dates are never used', tp4[0].postedAt === new Date(1766000000 * 1000).toISOString() && tp4[1].postedAt === '', JSON.stringify(tp4.map((r) => r.postedAt)));
+  check('FB posts: date from Facebook\'s own page data; scrambled on-screen dates are never used', tp4[0].postedAt === new Date(1766000000 * 1000).toISOString() && !/Mjrptj|HlAYX/.test(tp4.map((r) => r.postedAt).join()), JSON.stringify(tp4.map((r) => r.postedAt)));
   await load('https://www.facebook.com/NASA/posts/pfbid0AAA', `<div role="main"><div role="article"><a href="https://www.facebook.com/NASA">NASA</a><div dir="auto">Post text</div>
     <div role="button" id="sort">Most relevant</div><div id="menu"></div><div id="list">${cmt(21, 'Ann Lee', 'Top comment', '2d')}</div><div role="button" id="more">View more comments</div></div></div>`, ...F, 'content/facebook.js');
   await pg.evaluate((src) => { window.mk = eval(src); }, cmt.toString());
@@ -461,6 +461,23 @@ function mkCtx(limit = 100) { return `(()=>{const rows=[];const ctx={opts:{},lim
     const { ctx, rows } = eval(mk); await AuroraX.platforms.facebook.tasks.comments(ctx); return rows;
   }, mkCtx());
   check('FB comments: finds the sort control inside its wrapper, switches to All comments, keeps photo/GIF-only comments', fc5.length === 2 && fc5[1].author === 'Bo Chen' && fc5[1].text === '[photo / GIF]', JSON.stringify(fc5));
+
+  // ---- 0.5.6: the 0.5.5 retest (buttons under the followers line, dates from each post's own page, comment text outside dir=auto)
+  await load('https://www.facebook.com/NASA', `<div role="main"><h1>NASA - National Aeronautics and Space Administration</h1><div>28M followers • 52 following</div><div>Sign up</div><div>Follow</div><div>Search</div>
+    <div>Explore the universe and discover our home planet.</div><div>There's space for everybody. ✨</div><div>Government organization</div><div>NASA - National Aeronautics and Space Administration</div></div>`, ...F, 'content/facebook.js');
+  const pi5 = await run('facebook', 'page_info');
+  check('FB page details: skips "Sign up / Follow / Search" under the followers line (exact lines from the 0.5.5 log)', pi5[0].category === 'Government organization' && pi5[0].bio === "Explore the universe and discover our home planet.\nThere's space for everybody. ✨", JSON.stringify(pi5[0]));
+  await load('https://www.facebook.com/NASA', `<div role="main"><div aria-posinset="1"><a href="https://www.facebook.com/NASA/posts/pfbid0DDDDDDDDDDDDDDDDDDDDDDDDDDD"><span>xq7.com</span></a><div dir="auto">Snapshots of 2026 from low Earth orbit</div></div>
+    <div aria-posinset="2"><a href="https://www.facebook.com/NASA/posts/pfbid0EEEEEEEEEEEEEEEEEEEEEEEEEEE"><span>zz9.com</span></a><div dir="auto">Our exploration of space and</div></div></div>`, ...F, 'content/facebook.js');
+  const tp6 = await pg.evaluate(async (mk) => {
+    window.fetch = async (u) => ({ ok: true, status: 200, text: async () => String(u).includes('pfbid0DDD') ? '{"other":{"creation_time":1700000000,"url":"x/posts/pfbid0ZZZZ"}}' + 'x'.repeat(5000) + '{"story":{"url":"https:\\/\\/www.facebook.com\\/NASA\\/posts\\/pfbid0DDDDDDDDDDDDDDDDDDDDDDDDDDD","creation_time":1765900000}}' : '<html>login</html>' });
+    const { ctx, rows } = eval(mk); ctx.opts.media = false; await AuroraX.platforms.facebook.tasks.posts(ctx); return rows;
+  }, mkCtx());
+  check('FB posts: date read from the post\'s own page, next to its id; no guess when the page has none', tp6[0].postedAt === new Date(1765900000 * 1000).toISOString() && tp6[1].postedAt === '', JSON.stringify(tp6.map((r) => r.postedAt)));
+  await load('https://www.facebook.com/NASA/posts/pfbid0AAA', `<div role="main"><div role="article"><a href="https://www.facebook.com/NASA">NASA</a><div dir="auto">Post</div>
+    <div role="article" aria-label="Comment by Cy Moe 2 hours ago"><a href="https://www.facebook.com/cy.moe?comment_id=51">Cy Moe</a><div><span>This one has its text in a plain span</span></div><a href="https://www.facebook.com/NASA/posts/pfbid0AAA?comment_id=51">2h</a><div role="button">Like</div><div role="button">Reply</div></div></div></div>`, ...F, 'content/facebook.js');
+  const fc6 = await run('facebook', 'comments');
+  check('FB comments: text read even when it is not in a dir="auto" box', fc6.length === 1 && fc6[0].text === 'This one has its text in a plain span', JSON.stringify(fc6));
 
   await browser.close(); done();
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -232,6 +232,19 @@
   }
 
   /** Facebook scrambles the date text under a post, but shows the full date in a tooltip when you point at it. */
+  /** Last resort for a post's date: its own page carries "creation_time" next to the post's id. */
+  async function dateFromPage(url) {
+    const r = await fetch(url, { credentials: 'include' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const html = await r.text();
+    const key = postKey(url);
+    const times = Array.from(html.matchAll(/"(?:creation_time|publish_time)":(\d{10})/g));
+    if (!times.length) return { t: '', why: `no time in page (${html.length}b${/login|checkpoint/i.test(html.slice(0, 3000)) ? ', login page?' : ''})` };
+    const at = key ? html.indexOf(key) : -1;
+    if (at < 0) return { t: '', why: 'post id not in its page' }; // never guess with another post's time
+    const best = times.reduce((b, m) => (Math.abs(m.index - at) < Math.abs(b.index - at) ? m : b));
+    return { t: new Date(Number(best[1]) * 1000).toISOString(), why: 'next to the post id' };
+  }
   async function hoverDate(a) {
     const opts = { bubbles: true, cancelable: true, view: window };
     const r = a.getBoundingClientRect(); const xy = { clientX: r.left + 3, clientY: r.top + 3 };
@@ -251,7 +264,7 @@
   async function posts(ctx) {
     const seen = new Set(), retry = {};
     let pull = 0, missing = 0, fails = 0;
-    const dated = { data: 0, hover: 0, none: 0 };
+    const dated = { data: 0, hover: 0, page: 0, fetched: 0, none: 0 }; let dateFails = 0;
     const log = (...a) => ctx.log && ctx.log(...a);
     const wantMedia = ctx.opts.media !== false;
     const slow = !!ctx.opts.slow;
@@ -300,8 +313,15 @@
         }
         if (!row.postedAt && row._timeEl && row._timeEl.isConnected) {
           const t = await hoverDate(row._timeEl);
-          if (t) { row.postedAt = t; dated.hover++; } else dated.none++;
+          if (t) { row.postedAt = t; dated.hover++; }
         } else if (row.postedAt) dated.data++;
+        if (!row.postedAt && row.url && dated.fetched < 40 && dateFails < 3) {
+          dated.fetched++;
+          try { const d = await dateFromPage(row.url); if (d.t) { row.postedAt = d.t; dated.page++; } if (dated.fetched <= 2) log('info', 'post date from its page: ' + (d.t ? 'found' : 'not found'), d.why); dateFails = 0; }
+          catch (e) { dateFails++; log('warn', 'could not open post page for its date: ' + e.message, dateFails >= 3 ? 'giving up on dates for this run' : ''); }
+          await ctx.pause();
+        }
+        if (!row.postedAt) dated.none++;
         delete row._timeEl;
         delete row._diag;
         if (row.videoMissing) missing++;
@@ -309,7 +329,7 @@
       }
       ctx.progress(); return added;
     }, patience: slow ? 6 : 8, slow, hydrated: slow ? visibleReady : undefined, nudge: slow ? null : () => { const l = lastArticle(); if (l) l.scrollIntoView({ block: 'end' }); } });
-    log('info', `post dates: ${dated.data} from page data, ${dated.hover} from the date tooltip, ${dated.none} not found`, Object.keys(TIMES).slice(0, 3).map((k) => k.slice(0, 14)).join(' , '));
+    log('info', `post dates: ${dated.data} from page data, ${dated.hover} from the date tooltip, ${dated.page} from the post's page, ${dated.none} not found`, Object.keys(TIMES).slice(0, 3).map((k) => k.slice(0, 14)).join(' , '));
     if (ctx.setWarning && missing) ctx.setWarning(`${missing} video post${missing > 1 ? 's' : ''} saved without the video file — Facebook didn't expose it. Reload the page, scroll down once so the videos load, then run again.`);
   }
 
@@ -346,7 +366,7 @@
       for (let i = 0; i < 12 && !item; i++) { await A.sleep(300); item = A.qa('[role="menuitem"], [role="menuitemradio"], [role="option"], [role="menu"] [role="button"]').find((e) => /^all comments/i.test(A.txt(e))); }
       if (item) { try { (item.closest('[role="menuitem"], [role="menuitemradio"], [role="option"], [role="button"]') || item).click(); } catch (_) {} await A.sleep(2500); log('info', 'comments: switched the list to "All comments"'); }
       else { log('warn', 'comments: could not switch to "All comments" — reading the comments Facebook shows'); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); }
-    } else log('info', `comments: list order ${sorter ? '"' + A.txt(sorter) + '"' : 'control not found'}`);
+    } else log('info', `comments: list order ${sorter ? '"' + A.txt(sorter) + '"' : 'control not found'}`, sorter ? '' : JSON.stringify(Array.from(new Set(A.qa('[role="button"], [aria-haspopup]', scope).map((e) => A.txt(e).replace(INVIS, '').slice(0, 30)).filter((t) => t && t.length < 30))).slice(0, 25)));
     const clicked = new WeakMap(); let clicks = 0; // Facebook may reuse the same button for the next batch: press again after a few seconds
     const MORE = /^(view|see) (more|previous|all|\d+ more|\d+ previous)\b.*(comments?|repl(y|ies))|^view (all )?\d+ repl(y|ies)|^\d+ repl(y|ies)$|^(more|previous) comments|^.+ replied\b.*repl(y|ies)/i;
     const clickMore = () => {
@@ -378,7 +398,12 @@
         // the name link (Facebook adds ?comment_id=… to it, so that must not rule it out)
         const authorEl = links.find((a) => { const t = A.txt(a); return t.length > 1 && t.length < 80 && !TIME_RE.test(t) && profileOf(a.href); }) || links.find((a) => A.txt(a).length > 1 && A.txt(a).length < 80 && !TIME_RE.test(A.txt(a)));
         const author = A.txt(authorEl);
-        const body = own('div[dir="auto"], span[dir="auto"]').map(A.txt).filter((t) => t && t !== author && !TIME_RE.test(t) && !/^(reply|like|see translation|edited|author|top fan|follow)$/i.test(t)).sort((a, b) => b.length - a.length)[0] || '';
+        const JUNK = /^(reply|like|see translation|edited|author|top fan|follow|share|·|\d+|hide|see more|most relevant|all comments|view (all )?\d* ?repl(y|ies)|.* replied)$/i;
+        let body = own('div[dir="auto"], span[dir="auto"]').map(A.txt).filter((t) => t && t !== author && !TIME_RE.test(t) && !JUNK.test(t)).sort((a, b) => b.length - a.length)[0] || '';
+        if (!body) { // text not in a dir="auto" box: take this comment's own lines (its replies' lines left out)
+          const nested = new Set(A.qa('[role="article"]', el).filter((x) => x !== el).flatMap((x) => (x.innerText || '').split('\n').map((l) => l.trim())));
+          body = (el.innerText || '').split('\n').map((l) => l.replace(INVIS, '').trim()).filter((l) => l && !l.includes(author) && !nested.has(l) && !TIME_RE.test(l) && !JUNK.test(l)).sort((a, b) => b.length - a.length)[0] || '';
+        }
         // a comment that is only a photo, GIF or sticker has no text: keep it, marked
         const pic = !body && own('img, video').some((m) => (m.width || m.clientWidth || 0) > 60 || m.tagName === 'VIDEO');
         if (!author || (!body && !pic)) { skip[!author ? 'noAuthor' : 'noText']++; if (skip.noText === 1 && author && !body) log('info', 'comment without text (for diagnosis)', cardSketch(el)); continue; }
@@ -498,12 +523,18 @@
        line(s), then the category on its own line, then "Links" / "Contact info". */
     if (!cat || !introBio) {
       const f = L.findIndex((x) => /\bfollowers?\b/i.test(x) && x.length < 80);
-      const SECTION = /^(links|contact info|details|websites and social links|basic info|photos|videos|reels|posts|about|mentions|reviews|more|see all|page transparency|featured|events|following|followers|message|follow|like|search|intro)$/i;
+      // headings that end the Intro; buttons ("Sign up", "Follow", "Search") are skipped, not treated as an end
+      const SECTION = /^(links|contact info|details|websites and social links|basic info|photos|videos|reels|posts|about|mentions|reviews|see all|page transparency|featured|events|intro|all|people)$/i;
+      const BUTTON = /^(sign up|log in|follow|following|message|like|liked|search|more|share|see more|create new account|not now)$/i;
+      const pageNm = (name || '').trim();
       if (f >= 0) {
-        const block = [];
-        for (let i = f + 1; i < L.length && block.length < 8 && !SECTION.test(L[i]); i++) block.push(L[i]);
-        const end = f + 1 + block.length;
-        if (block.length && SECTION.test(L[end] || '')) {
+        const block = []; let i = f + 1;
+        for (; i < L.length && block.length < 8; i++) {
+          if (SECTION.test(L[i]) || (pageNm && L[i] === pageNm)) break;
+          if (BUTTON.test(L[i])) continue;
+          block.push(L[i]);
+        }
+        if (block.length && i < L.length) {
           // buttons and link lines ("Sign up", "· nasa.gov") are not part of the Intro text
           for (let i = block.length - 1; i >= 0; i--) if (/^·/.test(block[i]) || NOT_CATEGORY.test(block[i])) block.splice(i, 1);
           const last = block[block.length - 1] || '';
