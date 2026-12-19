@@ -123,8 +123,28 @@ const deleteRun = (runId) => lock(async () => {
   await chrome.storage.local.remove('rows:' + runId);
 });
 
-chrome.runtime.onMessage.addListener((msg, _sender, send) => {
+/* Tester build only (content/tester.js is in the manifest): a panel on the page itself starts runs and reads results, for
+   browser-testing agents that cannot open the popup or dashboard. The store build never answers these messages. */
+const TESTER = (() => { try { return (chrome.runtime.getManifest().content_scripts || []).some((c) => (c.js || []).includes('content/tester.js')); } catch (_) { return false; } })();
+async function tester(msg, sender) {
+  const tabId = sender && sender.tab && sender.tab.id;
+  if (msg.type === 'tester:hello') return { worker: (await get('runs', [])).some((r) => r.tabId === tabId && r.windowId != null && ['running', 'paused'].includes(r.status)) };
+  if (msg.type === 'tester:start') return startRun({ ...msg, tabId });
+  if (msg.type === 'tester:result') {
+    await flush();
+    const runs = await get('runs', []);
+    const run = msg.runId ? runs.find((r) => r.id === msg.runId) : runs.find((r) => r.originTabId === tabId || r.tabId === tabId);
+    if (!run) return { run: null };
+    const rows = await get('rows:' + run.id, []);
+    const log = (await get('debugLog', [])).filter((e) => e.r === run.id || !e.r).slice(-80).map((e) => `${new Date(e.t).toISOString().slice(11, 19)} ${String(e.l || 'info').toUpperCase()} ${e.m}${e.d ? ' | ' + e.d : ''}`).join('\n');
+    return { run, rows: rows.slice(0, 3000), log };
+  }
+  return {};
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, send) => {
   (async () => {
+    if (TESTER && msg && /^tester:/.test(msg.type)) return send(await tester(msg, sender));
     switch (msg && msg.type) {
       case 'rows': { const b = buffers.get(msg.runId) || []; b.push(...msg.rows); buffers.set(msg.runId, b); scheduleFlush(); return send({}); }
       case 'log': { logBuf.push({ ...msg.entry, r: msg.runId }); scheduleFlush(); return send({}); }

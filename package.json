@@ -6,6 +6,8 @@
     "test": "node tests/core.test.cjs && node tests/background.test.cjs && node tests/extractors.test.cjs && node tests/audit.test.cjs",
     "test:ui": "node tests/ui.test.cjs",
     "package": "node scripts/package.cjs",
+    "package:tester": "node scripts/package.cjs --tester",
+    "test:tester": "node tests/tester_panel.test.cjs",
     "test:ext": "node tests/extension_smoke.cjs"
   }
 }
