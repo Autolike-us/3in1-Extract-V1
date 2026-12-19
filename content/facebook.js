@@ -105,6 +105,14 @@
   }
 
   /* ---------- helpers ---------- */
+  const TIME_RE = /^(\d+\s?(s|m|h|d|w|y|sec|min|mins|hr|hrs|hour|hours|day|days|week|weeks|wk|wks|yr|yrs|year|years)( ago)?|just now|yesterday|\w+ \d{1,2}(, \d{4})?( at [\d:]+\s?[AP]M)?)$/i;
+  /** A comment's own id from a link: reply_comment_id wins over comment_id (Facebook puts both on a reply). Base64 ids are decoded. */
+  function commentIdOf(href) {
+    let u; try { u = new URL(href, location.href); } catch (_) { return ''; }
+    const v = u.searchParams.get('reply_comment_id') || u.searchParams.get('comment_id') || '';
+    if (/^\d+$/.test(v)) return v;
+    try { const d = atob(v); const m = d.match(/_(\d+)$/) || d.match(/(\d{6,})$/); return m ? m[1] : v; } catch (_) { return v; }
+  }
   /** On a page or profile timeline the author of its own posts is the page itself. */
   const pageName = () => (/^\/(groups|watch|marketplace|search)\b/.test(location.pathname) ? '' : A.txt(A.q('[role="main"] h1')) || '');
   /** Post cards in the page's main column. Comments (articles inside a post, or labelled "Comment by …"), the notifications
@@ -140,7 +148,9 @@
     const msgEl = A.q('[data-ad-preview="message"], [data-ad-comet-preview="message"]', art);
     let text = A.txt(msgEl);
     if (!text) text = A.qa('div[dir="auto"]', art).map(A.txt).sort((a, b) => b.length - a.length)[0] || '';
-    const times = A.qa('a[href] , a[aria-label], a[role="link"] span', art).filter((e) => e.tagName !== 'A' || POST_HREF.test(e.getAttribute('href') || '') || e.hasAttribute('aria-label')).map((e) => e.getAttribute('aria-label') || A.txt(e)).filter((t) => /^(\d+\s?[smhdwy]|just now|yesterday|\w+ \d{1,2}(, \d{4})?|\d+ (sec|min|hour|day|week|month|year))/i.test(t));
+    // the post's date: on its own link first; never a comment's date ("2h" under a comment links to ?comment_id=…)
+    const inComment = (e) => { const c = e.closest('[role="article"]'); return (c && c !== art && art.contains(c)) || /comment_id/.test((e.closest('a') || e).getAttribute('href') || ''); };
+    const times = [link, ...A.qa('a[href] , a[aria-label], a[role="link"] span', art)].filter((e) => e && !inComment(e) && (e.tagName !== 'A' || POST_HREF.test(e.getAttribute('href') || '') || e.hasAttribute('aria-label'))).map((e) => e.getAttribute('aria-label') || A.txt(e)).filter((t) => /^(\d+\s?[smhdwy]|just now|yesterday|\w+ \d{1,2}(, \d{4})?|\d+ (sec|min|hour|day|week|month|year))/i.test(t));
     const reactions = A.q('[aria-label*="reaction" i], [aria-label^="Like:" i], [aria-label*="like" i]', art);
     /* counts are often only in aria-labels ("1.2K comments", "345 shares", "All reactions: 4.5K") */
     const labels = A.qa('[aria-label]', art).map((e) => e.getAttribute('aria-label') || '').join('\n');
@@ -290,8 +300,10 @@
         if (/^(view|see) (more|\d+ more|all)\b.*(comments|replies)|^view \d+ repl|^(more|previous) comments/.test(t)) { try { b.click(); } catch (_) {} }
       }
     };
-    const seen = new Set();
+    const seen = new Set(), skip = { noAuthor: 0, noText: 0, dup: 0 };
     let pulls = 0;
+    // on a post's own page the comments often scroll inside a box, not the page
+    const boxScroller = () => { const b = A.qa('[role="article"][aria-label*="omment" i]', scope).pop(); for (let el = b && b.parentElement; el && el !== document.body; el = el.parentElement) { if (el.scrollHeight > el.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return el; } return null; };
     await A.scrollCollect(ctx, () => {
       clickMore();
       let added = 0;
@@ -299,18 +311,25 @@
       if (!boxes.length) boxes = commentBoxes(scope);
       if (pulls++ < 2) log('info', `comments pull: articles=${A.qa('[role="article"]', scope).length} boxes=${boxes.length} hidden=${document.hidden}`, boxes[0] ? cardSketch(boxes[0]) : '');
       for (const el of boxes) {
-        const authorEl = A.qa('a[href]', el).find((a) => A.txt(a).length > 1 && A.txt(a).length < 80 && !/comment_id/.test(a.getAttribute('href') || '')) || A.q('a[role="link"]', el);
+        // only this comment's own parts, not the replies nested inside it
+        const own = (sel) => A.qa(sel, el).filter((x) => { const c = x.parentElement && x.parentElement.closest('[role="article"]'); return !c || c === el || !el.contains(c); });
+        const links = own('a[href]');
+        // the name link (Facebook adds ?comment_id=… to it, so that must not rule it out)
+        const authorEl = links.find((a) => { const t = A.txt(a); return t.length > 1 && t.length < 80 && !TIME_RE.test(t) && profileOf(a.href); }) || links.find((a) => A.txt(a).length > 1 && A.txt(a).length < 80 && !TIME_RE.test(A.txt(a)));
         const author = A.txt(authorEl);
-        const body = A.qa('div[dir="auto"], span[dir="auto"]', el).map(A.txt).filter((t) => t && t !== author && !/^(reply|like|see translation|edited|author|top fan)$/i.test(t)).sort((a, b) => b.length - a.length)[0] || '';
-        if (!author || !body) continue;
-        const permalink = A.qa('a[href*="comment_id"]', el)[0];
-        const key = permalink ? permalink.href : author + body;
-        if (seen.has(key)) continue; seen.add(key);
-        const t = A.qa('a[href*="comment_id"] ,li a, a[aria-label]', el).map((a) => a.getAttribute('aria-label') || A.txt(a)).find((x) => /\d/.test(x) && x.length < 24) || '';
-        added += ctx.emit({ id: key, author, authorUrl: authorEl ? A.abs(authorEl.href.split('?')[0]) : '', text: body, postedAt: t, url: permalink ? A.abs(permalink.href) : '' });
+        const body = own('div[dir="auto"], span[dir="auto"]').map(A.txt).filter((t) => t && t !== author && !TIME_RE.test(t) && !/^(reply|like|see translation|edited|author|top fan|follow)$/i.test(t)).sort((a, b) => b.length - a.length)[0] || '';
+        if (!author || !body) { skip[!author ? 'noAuthor' : 'noText']++; continue; }
+        const cid = links.map((a) => commentIdOf(a.href)).find(Boolean) || '';
+        const key = cid || author + '|' + body.slice(0, 80);
+        if (seen.has(key)) { skip.dup++; continue; } seen.add(key);
+        const timeEl = links.find((a) => TIME_RE.test(A.txt(a))) || own('[aria-label]').find((e) => TIME_RE.test(e.getAttribute('aria-label') || ''));
+        const t = timeEl ? (TIME_RE.test(A.txt(timeEl)) ? A.txt(timeEl) : timeEl.getAttribute('aria-label')) : '';
+        const post = location.href.split('?')[0];
+        added += ctx.emit({ id: key, author, authorUrl: authorEl ? A.abs(authorEl.href.split('?')[0]) : '', text: body, postedAt: t, url: cid ? post + '?comment_id=' + encodeURIComponent(cid) : post });
       }
+      if (pulls <= 3) log('info', `comments read: ${added} new, skipped ${JSON.stringify(skip)}`);
       ctx.progress(); return added;
-    }, { patience: 6 });
+    }, { patience: 6, container: boxScroller });
   }
 
   async function groupMembers(ctx) {
@@ -387,12 +406,16 @@
     const cover = A.q('img[data-imgperflogname="profileCoverPhoto"]');
     const avatar = A.q('svg[role="img"] image, a[aria-label*="profile" i] img');
     const address = A.txt(A.q('a[href*="google.com/maps"], a[href*="maps.google"]'));
-    const L = full.split('\n').map((x) => x.trim()).filter(Boolean);
-    const catLine = L.find((x) => /^(Page|Profile|Página|Perfil)\s*[·•]\s*\S/i.test(x));
-    let cat = catLine ? catLine.replace(/^\S+\s*[·•]\s*/, '') : ((full.match(/Page\s*[·•]\s*([^\n]+)/) || [])[1] || '');
-    if (!cat) { const k = L.findIndex((x) => /^(Page|Página)$/i.test(x)); if (k >= 0 && /^[·•]$/.test(L[k + 1] || '')) cat = L[k + 2] || ''; }
+    // Facebook may draw several main areas (header, timeline): read the Intro from all of them, and accept
+    // "Page · Category" on one line or split over two or three lines
+    const allText = A.qa('[role="main"]').map((m) => m.innerText || '').join('\n') || full;
+    const L = allText.split('\n').map((x) => x.trim()).filter(Boolean);
+    const J = L.join('\n');
+    const cm = J.match(/(?:^|\n)(?:Page|Profile|Página|Perfil)\s*(?:\n\s*)?[·•]\s*(?:\n\s*)?([^\n·•]{2,80})/i);
+    const cat = cm ? cm[1] : '';
     const intro = L.findIndex((x) => /^(intro|presentación|présentation)$/i.test(x));
-    const introBio = intro >= 0 && L[intro + 1] && !/^(Page|Profile|Página|Perfil)\s*[·•]/i.test(L[intro + 1]) && L[intro + 1].length > 3 ? L[intro + 1] : '';
+    const introBio = intro >= 0 && L[intro + 1] && !/^(Page|Profile|Página|Perfil)\b/i.test(L[intro + 1]) && !/^[·•]/.test(L[intro + 1]) && L[intro + 1].length > 3 ? L[intro + 1] : '';
+    if (!cat || !introBio) ctx.log && ctx.log('info', `page details: category ${cat ? 'found' : 'NOT found'}, bio ${introBio ? 'found' : 'NOT found'} (main areas: ${A.qa('[role="main"]').length})`, JSON.stringify((intro >= 0 ? L.slice(intro, intro + 10) : L.filter((x) => /[·•]|intro/i.test(x)).slice(0, 10)).map((x) => x.slice(0, 50))));
     ctx.emit({
       id: location.pathname + location.search, name, url: location.href.split('?')[0],
       category: cat.trim(), followers: A.parseCount(followers), likes: A.parseCount(likes),

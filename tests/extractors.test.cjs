@@ -413,5 +413,16 @@ function mkCtx(limit = 100) { return `(()=>{const rows=[];const ctx={opts:{},lim
   const igf = await pg.evaluate(async () => { const rows = []; const ctx = { opts: {}, limit: 50, stopped: () => false, count: () => rows.length, pause: () => Promise.resolve(), log() {}, progress() {}, emit(r) { for (const x of [].concat(r)) rows.push(x); return 1; } }; window.fetch = async () => { throw new Error('no API'); }; await AuroraX.platforms.instagram.tasks.followers(ctx); return rows; });
   check('IG followers: full name is read from the whole row (deeply nested layout)', igf.length === 2 && igf[0].name === 'Ann Lee' && igf[1].name === 'Bo Chen', JSON.stringify(igf));
 
+  // ---- 0.5.3: what the 0.5.2 retest showed on the real NASA page
+  const cmt = (id, name, text, when, inner = '') => `<div role="article" aria-label="Comment by ${name} ${when} ago"><a href="https://www.facebook.com/${name.toLowerCase().replace(/ /g, '.')}?comment_id=${btoa('comment:1_' + id)}"><img src="https://x/a.jpg"></a><a href="https://www.facebook.com/${name.toLowerCase().replace(/ /g, '.')}?comment_id=${btoa('comment:1_' + id)}">${name}</a><div dir="auto">${text}</div><a href="https://www.facebook.com/NASA/posts/pfbid0AAA?comment_id=${btoa('comment:1_' + id)}">${when}</a><div role="button">Like</div><div role="button">Reply</div>${inner}</div>`;
+  await load('https://www.facebook.com/NASA/posts/pfbid0AAA', `<div role="main"><div role="article"><a href="https://www.facebook.com/NASA">NASA</a><div dir="auto">Post text</div>
+    ${cmt(11, 'Sabrina Tottingham', 'Amazing view of the stars', '2d', cmt(12, 'Liberty Bowen Blair', 'same!', '1d'))}${cmt(13, 'Ann Lee', 'Love this', '5h')}</div></div>`, ...F, 'content/facebook.js');
+  const fc2 = await run('facebook', 'comments');
+  check('FB comments: name links carrying ?comment_id are still the author; replies are their own rows with the right author and link', fc2.length === 3 && fc2.find((r) => r.text === 'same!').author === 'Liberty Bowen Blair' && /comment_id=12$/.test(fc2.find((r) => r.text === 'same!').url) && fc2.find((r) => r.text === 'Amazing view of the stars').author === 'Sabrina Tottingham', JSON.stringify(fc2));
+  check('FB comments: the comment time is read', fc2.every((r) => /^\d+[dh]$/.test(r.postedAt)), JSON.stringify(fc2.map((r) => r.postedAt)));
+  await load('https://www.facebook.com/NASA', `<div role="main"><h1>NASA</h1></div><div role="main"><div><h2>Intro</h2><div>Explore the universe and discover our home planet.</div><div><span style="display:block">Page</span><span style="display:block">· Government organization</span></div><a href="mailto:public-inquiries@hq.nasa.gov">mail</a></div></div>`, ...F, 'content/facebook.js');
+  const pi2 = await run('facebook', 'page_info');
+  check('FB page details: category split over two lines and an Intro in a second main area', pi2[0].category === 'Government organization' && /Explore the universe/.test(pi2[0].bio), JSON.stringify(pi2[0]));
+
   await browser.close(); done();
 })().catch((e) => { console.error(e); process.exit(1); });
