@@ -1,6 +1,6 @@
-# Aurora Extract 0.5.10: release candidate (not yet approved; one retest of this exact store build first)
+# Aurora Extract 0.5.11: release candidate (not yet approved; one retest of this exact store build first)
 
-Upload `dist/aurora-extract-0.5.10.zip`: the store build, without the test panel.
+Upload `dist/aurora-extract-0.5.11.zip`: the store build, without the test panel.
 
 **Store answers:** unchanged since 0.5.0. No new permission and no new host.
 The listing's "Good to know" section and the reviewer test steps are updated in LISTING.md: paste them into the store.
@@ -26,9 +26,10 @@ The listing's "Good to know" section and the reviewer test steps are updated in 
   - Photo comments kept as "[photo / GIF]" (5) and GIFs as "[GIF]" (1).
   - Every author link has its profile id (22 were missing).
 
-## Changed in 0.5.10, not yet confirmed on a real page
+## Changed in 0.5.10–0.5.11, not yet confirmed on a real page
 
 - Websites: only the page's own links, not links inside its posts. 0.5.9 also listed a newsletter link from a post, giving 3 websites instead of 2.
+- The page's action button link ("Sign up", "Shop now"…) goes in its own column, actionLink, not in websites. On NASA, Sign up leads to a newsletter form.
 - Pinned posts marked "pinned": unproven (NASA had none).
 
 ## Removed

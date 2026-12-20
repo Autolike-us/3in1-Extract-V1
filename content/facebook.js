@@ -524,7 +524,13 @@
     const links = A.qa('a[href]', main).map((a) => a.href);
     // the page's own links only: not links inside its posts (a post can link anywhere)
     const inPost = (a) => !!a.closest('[role="article"], [aria-posinset], [data-pagelet^="TimelineFeedUnit"], [data-pagelet*="FeedUnit"]');
-    const ext = A.qa('a[href]', main).filter((a) => !inPost(a)).map((a) => a.href).filter((h) => /l\.facebook\.com\/l\.php/.test(h)).map((h) => { try { return new URL(h).searchParams.get('u'); } catch (_) { return null; } }).filter(Boolean);
+    const outU = (h) => { if (!/l\.facebook\.com\/l\.php/.test(h)) return null; try { return new URL(h).searchParams.get('u'); } catch (_) { return null; } };
+    // the page's action button ("Sign up", "Shop now", "Book now"…) is not one of its websites: keep it in its own column
+    const CTA = /^(sign up|shop now|book now|learn more|contact us|send email|call now|order now|get quote|apply now|donate|watch video|play game|use app|register|subscribe|start order|see menu|get tickets|buy tickets|install now|visit website|reserve|get directions)$/i;
+    const own = A.qa('a[href]', main).filter((a) => !inPost(a) && outU(a.href));
+    const isCta = (a) => CTA.test((A.txt(a) || a.getAttribute('aria-label') || '').replace(INVIS, '').trim()) || !!a.closest('[role="button"]') && CTA.test(A.txt(a.closest('[role="button"]')).trim());
+    const ext = own.filter((a) => !isCta(a)).map((a) => outU(a.href));
+    const actionLink = (own.find(isCta) && outU(own.find(isCta).href)) || '';
     const mails = A.qa('a[href^="mailto:"]', main).map((a) => a.getAttribute('href').slice(7).split('?')[0]);
     const tels = A.qa('a[href^="tel:"]', main).map((a) => a.getAttribute('href').slice(4));
     const followers = (full.match(/([\d.,]+[KkMm]?)\s+(followers|people follow this)/i) || [])[1];
@@ -570,6 +576,7 @@
       id: location.pathname + location.search, name, url: location.href.split('?')[0],
       category: cat.trim(), followers: A.parseCount(followers), likes: A.parseCount(likes),
       emails: Array.from(new Set([...mails, ...c.emails])), phones: Array.from(new Set([...tels, ...c.phones])),
+      actionLink,
       websites: (() => { const m = new Map(); for (const u of ext) { let k = u; try { const x = new URL(u); ['fbclid', 'utm_source', 'utm_medium', 'utm_campaign'].forEach((q) => x.searchParams.delete(q)); k = x.href.replace(/\/$/, ''); } catch (_) {} if (!m.has(k.replace(/^https?:\/\/(www\.)?/, ''))) m.set(k.replace(/^https?:\/\/(www\.)?/, ''), k); } return Array.from(m.values()); })(), address,
       bio: (introBio || A.meta('og:description') || '').slice(0, 500),
       media: A.dedupeMedia([cover && { type: 'image', url: cover.src }, avatar && { type: 'image', url: avatar.getAttribute('href') || avatar.src }].filter(Boolean)),
