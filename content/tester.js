@@ -41,13 +41,14 @@
         <label for="limit">How many (limit)</label><input id="limit" type="number" min="1" max="5000" value="20">
         <label for="speed">Speed</label><select id="speed"><option value="gentle">Gentle</option><option value="normal" selected>Normal</option><option value="fast">Fast</option></select>
         <label><input id="media" type="checkbox" checked style="width:auto"> Include photos/videos</label>
+        ${id === 'facebook' ? '<label><input id="dates" type="checkbox" style="width:auto"> Get Facebook post dates (slower)</label>' : ''}
         <button class="go" id="start">▶ Start</button><button id="stop" disabled>■ Stop</button><button id="last">Show last result</button>
         <div class="s" id="status">Ready.</div><div id="out"></div>`;
       $('#min').onclick = () => { min = true; form(); };
       $('#start').onclick = async () => {
         const kind = $('#kind').value, k = page.kinds.find((x) => x.id === kind);
         $('#start').disabled = true; $('#status').textContent = 'Starting…'; $('#out').innerHTML = '';
-        const r = await send({ type: 'tester:start', kind, goto: k.goto, platform: id, label: def.name + ' · ' + k.label, opts: { limit: Math.max(1, +$('#limit').value || 20), delayMs: SPEED[$('#speed').value], media: $('#media').checked } });
+        const r = await send({ type: 'tester:start', kind, goto: k.goto, platform: id, label: def.name + ' · ' + k.label, opts: { limit: Math.max(1, +$('#limit').value || 20), delayMs: SPEED[$('#speed').value], media: $('#media').checked, dates: !!($('#dates') && $('#dates').checked) } });
         if (!r.ok) { $('#start').disabled = false; $('#status').textContent = 'Could not start: ' + (r.error || 'unknown error'); return; }
         runId = r.runId; $('#stop').disabled = false; watch();
       };
@@ -70,10 +71,12 @@
       const dup = rows.length - new Set(rows.map(keyOf)).size;
       const fill = cols.map((c) => `${c}: ${rows.filter((x) => x[c] != null && String(x[c]).trim() !== '' && !(Array.isArray(x[c]) && !x[c].length)).length}/${rows.length}`).join('\n');
       const cell = (v) => esc(Array.isArray(v) ? v.length + ' items' : typeof v === 'object' && v ? JSON.stringify(v) : v).slice(0, 120);
-      const show10 = cols.slice(0, 8);
+      const table = (n, all) => { const cs = all ? cols : cols.slice(0, 8); return `<tr><th>#</th>${cs.map((c) => `<th>${esc(c)}</th>`).join('')}</tr>${rows.slice(0, n).map((x, i) => `<tr><td>${i + 1}</td>${cs.map((c) => `<td title="${cell(x[c])}">${cell(x[c])}</td>`).join('')}</tr>`).join('')}`; };
       $('#out').innerHTML = `<div class="s" id="summary">ROWS: ${rows.length}\nDUPLICATES: ${dup}\nCOLUMNS FILLED:\n${esc(fill)}</div>
-        <table id="rows"><tr>${show10.map((c) => `<th>${esc(c)}</th>`).join('')}</tr>${rows.slice(0, 15).map((x) => `<tr>${show10.map((c) => `<td title="${cell(x[c])}">${cell(x[c])}</td>`).join('')}</tr>`).join('')}</table>
+        <div id="tablewrap" style="overflow:auto;max-height:340px"><table id="rows">${table(15, false)}</table></div>
+        ${rows.length > 15 || cols.length > 8 ? `<button id="allrows">Show all ${rows.length} rows and all columns</button>` : ''}
         <label for="log">Debug log (copy this into the report)</label><textarea id="log" readonly>${esc(r.log || '')}</textarea>`;
+      if ($('#allrows')) $('#allrows').onclick = () => { $('#rows').innerHTML = table(Math.min(rows.length, 1000), true); $('#allrows').textContent = rows.length > 1000 ? 'Showing the first 1000 rows (all columns)' : `Showing all ${rows.length} rows (all columns)`; $('#allrows').disabled = true; };
     }
     form();
     let last = location.href; setInterval(() => { if (location.href !== last) { last = location.href; if (!poll || !runId) form(); } }, 1500); // single-page sites change page without reloading

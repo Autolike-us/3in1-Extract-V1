@@ -450,7 +450,7 @@ function mkCtx(limit = 100) { return `(()=>{const rows=[];const ctx={opts:{},lim
   const pi4 = await pg.evaluate(async (mk) => { setTimeout(() => { document.getElementById('intro').innerHTML = '<div>Explore the universe and discover our home planet.</div><div>There\'s space for everybody. ✨</div><div>Government organization</div>'; }, 1500); const { ctx, rows } = eval(mk); await AuroraX.platforms.facebook.tasks.page_info(ctx); return rows; }, mkCtx());
   check('FB page details: waits for the Intro to draw and never takes "Sign up" as the category', pi4[0].category === 'Government organization' && /^Explore the universe/.test(pi4[0].bio) && !/Sign up|nasa\.gov/.test(pi4[0].bio), JSON.stringify(pi4[0]));
   await load('https://www.facebook.com/NASA', `<div role="main"><div aria-posinset="1"><a id="d1" href="https://www.facebook.com/NASA/posts/pfbid0CCCCCCCCCCCCCCCCCCCCCCCCCCC"><span>8Mjrptj.com</span></a><div dir="auto">Is this where Santa gets his launch window?</div></div></div><div id="tips"></div>`, ...F, 'content/facebook.js');
-  const tp5 = await pg.evaluate(async (mk) => { const a = document.getElementById('d1'); a.addEventListener('mouseover', () => { setTimeout(() => { document.getElementById('tips').innerHTML = '<div role="tooltip">Wednesday, December 17, 2026 at 10:03 AM</div>'; }, 200); }); a.addEventListener('mouseout', () => { document.getElementById('tips').innerHTML = ''; }); const { ctx, rows } = eval(mk); ctx.opts.media = false; await AuroraX.platforms.facebook.tasks.posts(ctx); return rows; }, mkCtx());
+  const tp5 = await pg.evaluate(async (mk) => { const a = document.getElementById('d1'); a.addEventListener('mouseover', () => { setTimeout(() => { document.getElementById('tips').innerHTML = '<div role="tooltip">Wednesday, December 17, 2026 at 10:03 AM</div>'; }, 200); }); a.addEventListener('mouseout', () => { document.getElementById('tips').innerHTML = ''; }); const { ctx, rows } = eval(mk); ctx.opts.media = false; ctx.opts.dates = true; await AuroraX.platforms.facebook.tasks.posts(ctx); return rows; }, mkCtx());
   check('FB posts: date read from Facebook\'s own tooltip on the date link', tp5[0] && tp5[0].postedAt === 'Wednesday, December 17, 2026 at 10:03 AM' && !('_timeEl' in tp5[0]), JSON.stringify(tp5));
   await load('https://www.facebook.com/NASA/posts/pfbid0AAA', `<div role="main"><div role="article"><a href="https://www.facebook.com/NASA">NASA</a><div dir="auto">Post text</div>
     <div role="button" id="sort"><span><span dir="auto">Most relevant</span></span><i></i></div><div id="menu"></div><div id="list">${cmt(41, 'Ann Lee', 'Top comment', '2d')}</div></div></div>`, ...F, 'content/facebook.js');
@@ -471,13 +471,20 @@ function mkCtx(limit = 100) { return `(()=>{const rows=[];const ctx={opts:{},lim
     <div aria-posinset="2"><a href="https://www.facebook.com/NASA/posts/pfbid0EEEEEEEEEEEEEEEEEEEEEEEEEEE"><span>zz9.com</span></a><div dir="auto">Our exploration of space and</div></div></div>`, ...F, 'content/facebook.js');
   const tp6 = await pg.evaluate(async (mk) => {
     window.fetch = async (u) => ({ ok: true, status: 200, text: async () => String(u).includes('pfbid0DDD') ? '{"other":{"creation_time":1700000000,"url":"x/posts/pfbid0ZZZZ"}}' + 'x'.repeat(5000) + '{"story":{"url":"https:\\/\\/www.facebook.com\\/NASA\\/posts\\/pfbid0DDDDDDDDDDDDDDDDDDDDDDDDDDD","creation_time":1765900000}}' : '<html>login</html>' });
-    const { ctx, rows } = eval(mk); ctx.opts.media = false; await AuroraX.platforms.facebook.tasks.posts(ctx); return rows;
+    const { ctx, rows } = eval(mk); ctx.opts.media = false; ctx.opts.dates = true; await AuroraX.platforms.facebook.tasks.posts(ctx); return rows;
   }, mkCtx());
   check('FB posts: date read from the post\'s own page, next to its id; no guess when the page has none', tp6[0].postedAt === new Date(1765900000 * 1000).toISOString() && tp6[1].postedAt === '', JSON.stringify(tp6.map((r) => r.postedAt)));
   await load('https://www.facebook.com/NASA/posts/pfbid0AAA', `<div role="main"><div role="article"><a href="https://www.facebook.com/NASA">NASA</a><div dir="auto">Post</div>
     <div role="article" aria-label="Comment by Cy Moe 2 hours ago"><a href="https://www.facebook.com/cy.moe?comment_id=51">Cy Moe</a><div><span>This one has its text in a plain span</span></div><a href="https://www.facebook.com/NASA/posts/pfbid0AAA?comment_id=51">2h</a><div role="button">Like</div><div role="button">Reply</div></div></div></div>`, ...F, 'content/facebook.js');
   const fc6 = await run('facebook', 'comments');
   check('FB comments: text read even when it is not in a dir="auto" box', fc6.length === 1 && fc6[0].text === 'This one has its text in a plain span', JSON.stringify(fc6));
+
+  // ---- 0.5.7: post dates only when asked (no extra page loads by default), pinned / featured post marked
+  await load('https://www.facebook.com/NASA', `<div role="main"><div aria-posinset="1"><div aria-label="Pinned post"></div><a href="https://www.facebook.com/NASA/posts/pfbid0FFFFFFFFFFFFFFFFFFFFFFFFFFF"><span>q1.com</span></a><div dir="auto">Pinned announcement</div></div>
+    <div aria-posinset="2"><a href="https://www.facebook.com/NASA/posts/pfbid0GGGGGGGGGGGGGGGGGGGGGGGGGGG"><span>q2.com</span></a><div dir="auto">A normal feed post</div></div></div>`, ...F, 'content/facebook.js');
+  const tp7 = await pg.evaluate(async (mk) => { let calls = 0; window.fetch = async () => { calls++; return { ok: true, status: 200, text: async () => '' }; }; const { ctx, rows } = eval(mk); ctx.opts.media = false; await AuroraX.platforms.facebook.tasks.posts(ctx); return { rows, calls }; }, mkCtx());
+  check('FB posts: with "Get post dates" off, no post page is opened', tp7.calls === 0 && tp7.rows.length === 2, JSON.stringify(tp7));
+  check('FB posts: the pinned post is kept and marked pinned; feed posts are not', tp7.rows[0].pinned === true && !tp7.rows[1].pinned, JSON.stringify(tp7.rows));
 
   await browser.close(); done();
 })().catch((e) => { console.error(e); process.exit(1); });

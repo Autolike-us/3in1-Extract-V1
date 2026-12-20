@@ -116,7 +116,10 @@ async function startRun({ tabId, kind, opts, label, platform, goto }) {
   try { for (let i = 0; ; i++) { try { res = await chrome.tabs.sendMessage(workTab, { aurora: true, type: 'start', runId: run.id, kind, opts }); break; } catch (e) { if (i >= 8) throw e; await sleep(1000); } } }
   catch (e) { await logBg('error', 'cannot reach tab ' + workTab, String(e)); res = { ok: false, error: 'Could not reach the page. Reload the Facebook / Instagram / TikTok tab and try again.' }; }
   if (!res || !res.ok) { await closeWorker(run); await updateRun(run.id, { status: 'error', error: (res && res.error) || 'Failed to start', finishedAt: Date.now() }); return { ok: false, error: res && res.error }; }
-  hud(run, { state: 'start' });
+  // the first few runs: a reminder on the card, because a covered window is paused by Chrome
+  let tip = '';
+  if (run.windowId != null) { const n = (await get('windowTips', 0)) + 1; if (n <= 3) { tip = 'Tip: keep the small Aurora window visible. If it is covered or minimized, Chrome pauses it.'; await chrome.storage.local.set({ windowTips: n }); } }
+  hud(run, { state: 'start', tip });
   return { ok: true, runId: run.id };
 }
 

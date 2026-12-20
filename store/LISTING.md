@@ -64,7 +64,9 @@ USE IT RESPONSIBLY
 You are responsible for following each platform's terms and the privacy, data-protection and marketing laws that apply to you (for example GDPR, CAN-SPAM, PECR and CCPA). Do not use collected details for spam or harassment, and honour opt-outs.
 
 GOOD TO KNOW
-• Keep the Facebook, Instagram or TikTok tab visible while Aurora Extract works — Chrome pauses hidden tabs and the site stops loading more
+• Each run happens in a small Aurora window of its own, and your tab is left alone. Keep that small window visible while it works: Chrome pauses a covered or minimized window, and the site stops loading more
+• Facebook post dates: Facebook hides most of them on the page, so the date column is often blank. Tick "Get post dates (slower)" to look each one up
+• Facebook comments: on posts with many comments, Aurora collects the comments Facebook loads for it, which can be a part of the total (about 60% in our tests on a large post)
 • Platforms change their pages often. If something does not extract correctly, press "Copy debug report" (it contains no passwords or personal data) and post it in our Telegram channel "Aurora Studios Report" or email support@getaurorastudios.com — you can also request features there
 • Aurora Extract is free. It includes clearly labelled links to Aurora Studios, our separate paid automation extensions, on getaurorastudios.com
 • Aurora Extract is independent and is not affiliated with, endorsed by or sponsored by Meta, Facebook, Instagram or TikTok.
@@ -107,7 +109,7 @@ All sample data is fictional (`.example` email addresses, 555-01xx phone numbers
 **Privacy policy URL:** https://getaurorastudios.com/legal/privacy/ (it has a section for Aurora Extract)
 
 ## 3. Test instructions for reviewers (Distribution tab → "Test instructions")
-> Aurora Extract works on pages of facebook.com, instagram.com and tiktok.com that the user is logged in to; it needs no account with us. To test: (1) log in to any of the three sites in Chrome; (2) open a public profile or page (e.g. a business profile); (3) click the Aurora Extract toolbar icon — it detects the page and offers what can be collected; (4) press "Start extracting" and keep that tab in front; a small badge shows progress; (5) open the Results tab in the dashboard and use CSV / Excel / JSON / Media ZIP. Nothing is sent anywhere. A short screen recording of this flow is linked in the support field: <paste your unlisted video link>.
+> Aurora Extract works on pages of facebook.com, instagram.com and tiktok.com that the user is logged in to; it needs no account with us. To test: (1) log in to any of the three sites in Chrome; (2) open a public profile or page (e.g. a business profile); (3) click the Aurora Extract toolbar icon — it detects the page and offers what can be collected; (4) press "Start extracting"; the run opens in a small window of its own (keep it visible) and a small card on the original tab shows progress; (5) open the Results tab in the dashboard and use CSV / Excel / JSON / Media ZIP. Nothing is sent anywhere. A short screen recording of this flow is linked in the support field: <paste your unlisted video link>.
 
 Tip: record a 60–90 second screen video of exactly those steps and add its link — reviewers cannot always log in to social networks, and a video prevents a "could not verify functionality" rejection.
 

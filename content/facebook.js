@@ -122,6 +122,12 @@
   }
 
   /* ---------- helpers ---------- */
+  /** A post the page pinned to the top, or one in its "Featured" box: kept, but marked, because it is not in feed order. */
+  function isPinned(art) {
+    if (A.qa('[aria-label]', art).some((e) => /^(pinned( post)?|featured)$/i.test((e.getAttribute('aria-label') || '').trim()))) return true;
+    if ((art.innerText || '').split('\n').slice(0, 6).some((l) => /^(pinned post|pinned|featured)$/i.test(l.trim()))) return true;
+    const box = art.closest('section, [role="region"], [aria-label]'); return !!(box && box !== art && /featured|pinned/i.test(box.getAttribute('aria-label') || ''));
+  }
   const TIME_RE = /^(\d+\s?(s|m|h|d|w|y|sec|min|mins|hr|hrs|hour|hours|day|days|week|weeks|wk|wks|yr|yrs|year|years)( ago)?|just now|yesterday|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}(, \d{4})?( at [\d:]+\s?[AP]M)?)$/i;
   /** A comment's own id from a link: reply_comment_id wins over comment_id (Facebook puts both on a reply). Base64 ids are decoded. */
   function commentIdOf(href) {
@@ -192,7 +198,8 @@
     if (hasVideoEl && !vids.length) videoMissing = true;
     const diag = hasVideoEl || vids.length ? { hasVideoEl, ids: vids.length, known: vids.filter((i) => VIDEOS[i]).length, links: A.qa('a[href]', art).map((a) => a.getAttribute('href') || '').filter((h) => /video|reel|watch/i.test(h)).slice(0, 3).map((h) => h.replace(/\d{6,}/g, '<id>').replace(/pfbid\w+/g, 'pfbid').slice(0, 60)) } : null;
     return {
-      _timeEl: link || null, _diag: diag, id: url || undefined, url, ...(vids.length ? { videoIds: vids } : {}), ...(videoMissing ? { videoMissing: true } : {}),
+      _timeEl: link || null, _diag: diag,
+      ...(isPinned(art) ? { pinned: true } : {}), id: url || undefined, url, ...(vids.length ? { videoIds: vids } : {}), ...(videoMissing ? { videoMissing: true } : {}),
       author: A.txt(authorEl) || pageName(), authorUrl: authorEl && authorEl.href ? A.abs(authorEl.href.split('?')[0]) : '',
       text, postedAt: (url && TIMES[postKey(url)] ? new Date(TIMES[postKey(url)] * 1000).toISOString() : '') || times[0] || '',
       reactions: (reactions ? A.parseCount(reactions.getAttribute('aria-label')) || A.parseCount(A.txt(reactions)) : null) || (reactLine ? A.parseCount(reactLine) : null) || numAfter(/all reactions:?\s*([\d.,]+\s?[KkMm]?)/i) || numAfter(/([\d.,]+\s?[KkMm]?)\s+reactions?/i),
@@ -265,6 +272,7 @@
     const seen = new Set(), retry = {};
     let pull = 0, missing = 0, fails = 0;
     const dated = { data: 0, hover: 0, page: 0, fetched: 0, none: 0 }; let dateFails = 0;
+    const wantDates = !!ctx.opts.dates;
     const log = (...a) => ctx.log && ctx.log(...a);
     const wantMedia = ctx.opts.media !== false;
     const slow = !!ctx.opts.slow;
@@ -311,11 +319,12 @@
           } catch (e) { fails++; log('warn', 'could not open post page: ' + e.message, fails >= 3 ? 'giving up on page lookups for this run' : ''); }
           await ctx.pause();
         }
-        if (!row.postedAt && row._timeEl && row._timeEl.isConnected) {
+        // the slow ways to find a date (pointing at the date, opening the post's page) only when the person asked for dates
+        if (wantDates && !row.postedAt && row._timeEl && row._timeEl.isConnected) {
           const t = await hoverDate(row._timeEl);
           if (t) { row.postedAt = t; dated.hover++; }
         } else if (row.postedAt) dated.data++;
-        if (!row.postedAt && row.url && dated.fetched < 40 && dateFails < 3) {
+        if (wantDates && !row.postedAt && row.url && dated.fetched < 40 && dateFails < 3) {
           dated.fetched++;
           try { const d = await dateFromPage(row.url); if (d.t) { row.postedAt = d.t; dated.page++; } if (dated.fetched <= 2) log('info', 'post date from its page: ' + (d.t ? 'found' : 'not found'), d.why); dateFails = 0; }
           catch (e) { dateFails++; log('warn', 'could not open post page for its date: ' + e.message, dateFails >= 3 ? 'giving up on dates for this run' : ''); }
@@ -329,7 +338,8 @@
       }
       ctx.progress(); return added;
     }, patience: slow ? 6 : 8, slow, hydrated: slow ? visibleReady : undefined, nudge: slow ? null : () => { const l = lastArticle(); if (l) l.scrollIntoView({ block: 'end' }); } });
-    log('info', `post dates: ${dated.data} from page data, ${dated.hover} from the date tooltip, ${dated.page} from the post's page, ${dated.none} not found`, Object.keys(TIMES).slice(0, 3).map((k) => k.slice(0, 14)).join(' , '));
+    log('info', `post dates${wantDates ? '' : ' (slower date search is off)'}: ${dated.data} from page data, ${dated.hover} from the date tooltip, ${dated.page} from the post's page, ${dated.none} not found`, Object.keys(TIMES).slice(0, 3).map((k) => k.slice(0, 14)).join(' , '));
+    if (ctx.setWarning && !wantDates && dated.none > dated.data) ctx.setWarning('Most post dates are blank: Facebook hides them. Turn on "Get post dates (slower)" to look them up.');
     if (ctx.setWarning && missing) ctx.setWarning(`${missing} video post${missing > 1 ? 's' : ''} saved without the video file — Facebook didn't expose it. Reload the page, scroll down once so the videos load, then run again.`);
   }
 

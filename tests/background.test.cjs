@@ -38,6 +38,7 @@ const send = (m) => new Promise((r) => listener(m, {}, r));
   assert(calls.some((c) => c[0] === 'msg' && c[1] === 42 && c[2] === 'start'), 'start sent to the new window');
   assert(!calls.some((c) => c[0] === 'msg' && c[1] === 1 && c[2] === 'start'), 'user tab is never started');
   assert(calls.some((c) => c[0] === 'msg' && c[1] === 1 && c[2] === 'hud' && c[3] === 'start'), 'progress card sent to the user tab');
+  assert.equal(store.windowTips, 1, 'the first runs remind you to keep the small window visible');
   // the run window got covered: it is brought to the front once by itself, and the card in the user tab gets a "Show" button
   await send({ type: 'hidden', runId: started.runId }); await send({ type: 'hidden', runId: started.runId });
   assert.equal(calls.filter((c) => c[0] === 'focus' && c[1] === 5).length, 1, 'raised the hidden run window once only');
