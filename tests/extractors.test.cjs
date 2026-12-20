@@ -500,5 +500,12 @@ function mkCtx(limit = 100) { return `(()=>{const rows=[];const ctx={opts:{},lim
   const fc8 = await run('facebook', 'comments');
   const byA = (n) => fc8.find((r) => r.author === n) || {};
   check('FB comments: a date is never kept as the text (photo comment marked), GIPHY becomes [GIF], profile.php authors keep their id', byA('Ann Lee').text === '[photo / GIF]' && byA('Bo Chen').text === '[GIF]' && byA('Cy Dee').authorUrl === 'https://www.facebook.com/profile.php?id=100012345', JSON.stringify(fc8.map((r) => [r.author, r.text, r.authorUrl])));
+
+  // ---- 0.5.9: the 0.5.8 retest (title is just "Facebook", the name shows only as a line above the followers)
+  await load('https://www.facebook.com/NASA', `<div role="navigation"><h1>Chats</h1></div><div role="main"><div>NASA - National Aeronautics and Space Administration</div><div>28M followers • 52 following</div><div>Government organization</div><div>NASA - National Aeronautics and Space Administration</div><div>Explore the universe and discover our home planet. There's space for everybody. ✨</div><div>Links</div>
+    <a href="https://l.facebook.com/l.php?u=https%3A%2F%2Fnasa.gov%2F%3Ffbclid%3Dabc">nasa.gov</a><a href="https://l.facebook.com/l.php?u=https%3A%2F%2Fwww.nasa.gov">nasa.gov</a><a href="https://l.facebook.com/l.php?u=https%3A%2F%2Fnasa.gov%2Fnasa-app">nasa.gov/nasa-app</a></div>`, ...F, 'content/facebook.js');
+  await pg.evaluate(() => { document.title = 'Facebook'; });
+  const pi9 = await run('facebook', 'page_info');
+  check('FB page details: name from the page header when the title is only "Facebook"; the name is not added to the bio; each website once', pi9[0].name === 'NASA - National Aeronautics and Space Administration' && pi9[0].category === 'Government organization' && pi9[0].bio === "Explore the universe and discover our home planet. There's space for everybody. ✨" && pi9[0].websites.length === 2, JSON.stringify(pi9[0]));
   await browser.close(); done();
 })().catch((e) => { console.error(e); process.exit(1); });

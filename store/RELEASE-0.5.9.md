@@ -1,6 +1,6 @@
-# Aurora Extract 0.5.8: release candidate (not yet approved; one retest of this exact store build first)
+# Aurora Extract 0.5.9: release candidate (not yet approved; one retest of this exact store build first)
 
-Upload `dist/aurora-extract-0.5.8.zip`: the store build, without the test panel.
+Upload `dist/aurora-extract-0.5.9.zip`: the store build, without the test panel.
 
 **Store answers:** unchanged since 0.5.0. No new permission and no new host.
 The listing's "Good to know" section and the reviewer test steps are updated in LISTING.md: paste them into the store.
@@ -20,18 +20,20 @@ The listing's "Good to know" section and the reviewer test steps are updated in 
   - Hashtag pages on the new search page (30/30).
   - Follower lists with full names (92/94).
 - Results preview: "Show all rows and all columns", with row numbers (0.5.7 test: 20 rows, 15 columns).
+- Facebook page category: "Government organization" read correctly (0.5.8 test).
+- Facebook comments (0.5.8 test, 75 of 126):
+  - No dates as comment text (was 7).
+  - Photo comments kept as "[photo / GIF]" (5) and GIFs as "[GIF]" (1).
+  - Every author link has its profile id (22 were missing).
 
-## Changed in 0.5.8, not yet confirmed on a real page
+## Changed in 0.5.9, not yet confirmed on a real page
 
-- Facebook page name: read from the page's own title, not the first heading (0.5.7 read "Chats", the chat sidebar).
-- Facebook page category and bio: picked by what each line looks like, not by its position (Facebook changed the order again in 0.5.7).
-- Facebook comments:
-  - A date (like "Friday, December 18 at 1:55 PM") is never kept as the comment text. 7 rows had this in 0.5.7.
-  - "GIPHY" becomes "[GIF]".
-  - Photo comments are marked "[photo / GIF]" (0 in every test so far, so don't claim it yet).
-  - Authors with a profile.php link keep their id (22/75 had none in 0.5.7).
-  - The "All comments" control is also searched outside the comment box. If it is still not found, the debug log lists what it saw.
-- Pinned posts marked "pinned": the NASA test had none to show, so this is unproven.
+- Facebook page name: when the title is only "Facebook", the name is read from the page header above the followers line (0.5.8 read "Facebook").
+- Facebook page bio: the page name is no longer added to the end (it was, because the name was wrong).
+- Websites: each link once (nasa.gov and nasa.gov/?fbclid=… are the same).
+- Tester table: text lists show their values, not "N items".
+- The "All comments" control: still unconfirmed. The 0.5.8 report didn't quote the log line.
+- Pinned posts marked "pinned": unproven (NASA had none).
 
 ## Removed
 
@@ -40,5 +42,5 @@ The listing's "Good to know" section and the reviewer test steps are updated in 
 ## Known limits (say so in the listing)
 
 - Facebook post dates on Pages are blank (0/20 in the 0.5.5 and 0.5.7 tests). Facebook does not show them in a way Aurora can read.
-- Facebook comments: about 60% of a large post's comments. The "All comments" switch was never found on the real page.
+- Facebook comments: about 60% of a large post's comments (75 of 126 in the 0.5.8 test). The "All comments" switch was never found on the real page.
 - Facebook video posts: some video files are not exposed (3–4 of 20 in tests). Those rows are marked videoMissing, and a warning is shown.

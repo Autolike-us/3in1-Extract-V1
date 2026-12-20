@@ -514,7 +514,10 @@
     const NOT_NAME = /^(chats?|messenger|notifications|menu|facebook|home|friends|watch|marketplace|groups|search results?|create|contacts)$/i;
     const titleName = (A.meta('og:title') || document.title || '').replace(/^\(\d+\+?\)\s*/, '').replace(/\s*[|\-–]\s*Facebook\s*$/i, '').trim();
     const heads = [...A.qa('[role="main"] h1'), ...A.qa('h1')].map((h) => A.txt(h).replace(INVIS, '').trim()).filter((t) => t && !NOT_NAME.test(t));
-    const name = (titleName && heads.find((t) => t === titleName)) || heads[0] || titleName;
+    const goodTitle = NOT_NAME.test(titleName) ? '' : titleName;
+    const fi = IL.findIndex((x) => /\bfollowers?\b/i.test(x) && x.length < 80);
+    const above = fi > 0 ? IL.slice(Math.max(0, fi - 3), fi).reverse().find((x) => x.length > 1 && x.length < 100 && !NOT_NAME.test(x) && !NOT_CATEGORY.test(x) && !/^[·•]|\d+\s*(likes|following)/i.test(x)) : '';
+    const name = (goodTitle && heads.find((t) => t === goodTitle)) || heads[0] || goodTitle || above || '';
     const main = A.q('[role="main"]') || document.body;
     const full = main.innerText || '';
     const c = A.contacts(full);
@@ -565,7 +568,7 @@
       id: location.pathname + location.search, name, url: location.href.split('?')[0],
       category: cat.trim(), followers: A.parseCount(followers), likes: A.parseCount(likes),
       emails: Array.from(new Set([...mails, ...c.emails])), phones: Array.from(new Set([...tels, ...c.phones])),
-      websites: Array.from(new Set(ext)), address,
+      websites: (() => { const m = new Map(); for (const u of ext) { let k = u; try { const x = new URL(u); ['fbclid', 'utm_source', 'utm_medium', 'utm_campaign'].forEach((q) => x.searchParams.delete(q)); k = x.href.replace(/\/$/, ''); } catch (_) {} if (!m.has(k.replace(/^https?:\/\/(www\.)?/, ''))) m.set(k.replace(/^https?:\/\/(www\.)?/, ''), k); } return Array.from(m.values()); })(), address,
       bio: (introBio || A.meta('og:description') || '').slice(0, 500),
       media: A.dedupeMedia([cover && { type: 'image', url: cover.src }, avatar && { type: 'image', url: avatar.getAttribute('href') || avatar.src }].filter(Boolean)),
     });

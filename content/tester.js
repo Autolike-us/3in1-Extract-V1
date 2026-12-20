@@ -69,7 +69,7 @@
       const keyOf = (x) => x.id || x.url || x.username || x.profileUrl || JSON.stringify(x);
       const dup = rows.length - new Set(rows.map(keyOf)).size;
       const fill = cols.map((c) => `${c}: ${rows.filter((x) => x[c] != null && String(x[c]).trim() !== '' && !(Array.isArray(x[c]) && !x[c].length)).length}/${rows.length}`).join('\n');
-      const cell = (v) => esc(Array.isArray(v) ? v.length + ' items' : typeof v === 'object' && v ? JSON.stringify(v) : v).slice(0, 120);
+      const cell = (v) => esc(Array.isArray(v) ? (v.every((x) => typeof x !== 'object') ? v.join(' | ') : v.length + ' items') : typeof v === 'object' && v ? JSON.stringify(v) : v).slice(0, 120);
       const table = (n, all) => { const cs = all ? cols : cols.slice(0, 8); return `<tr><th>#</th>${cs.map((c) => `<th>${esc(c)}</th>`).join('')}</tr>${rows.slice(0, n).map((x, i) => `<tr><td>${i + 1}</td>${cs.map((c) => `<td title="${cell(x[c])}">${cell(x[c])}</td>`).join('')}</tr>`).join('')}`; };
       $('#out').innerHTML = `<div class="s" id="summary">ROWS: ${rows.length}\nDUPLICATES: ${dup}\nCOLUMNS FILLED:\n${esc(fill)}</div>
         <div id="tablewrap" style="overflow:auto;max-height:340px"><table id="rows">${table(15, false)}</table></div>
