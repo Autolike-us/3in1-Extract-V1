@@ -522,7 +522,9 @@
     const full = main.innerText || '';
     const c = A.contacts(full);
     const links = A.qa('a[href]', main).map((a) => a.href);
-    const ext = links.filter((h) => /l\.facebook\.com\/l\.php/.test(h)).map((h) => { try { return new URL(h).searchParams.get('u'); } catch (_) { return null; } }).filter(Boolean);
+    // the page's own links only: not links inside its posts (a post can link anywhere)
+    const inPost = (a) => !!a.closest('[role="article"], [aria-posinset], [data-pagelet^="TimelineFeedUnit"], [data-pagelet*="FeedUnit"]');
+    const ext = A.qa('a[href]', main).filter((a) => !inPost(a)).map((a) => a.href).filter((h) => /l\.facebook\.com\/l\.php/.test(h)).map((h) => { try { return new URL(h).searchParams.get('u'); } catch (_) { return null; } }).filter(Boolean);
     const mails = A.qa('a[href^="mailto:"]', main).map((a) => a.getAttribute('href').slice(7).split('?')[0]);
     const tels = A.qa('a[href^="tel:"]', main).map((a) => a.getAttribute('href').slice(4));
     const followers = (full.match(/([\d.,]+[KkMm]?)\s+(followers|people follow this)/i) || [])[1];
