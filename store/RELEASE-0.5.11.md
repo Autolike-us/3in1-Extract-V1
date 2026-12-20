@@ -1,4 +1,4 @@
-# Aurora Extract 0.5.11: release candidate (not yet approved; one retest of this exact store build first)
+# Aurora Extract 0.5.11: ready to submit (final check passed on the real NASA page)
 
 Upload `dist/aurora-extract-0.5.11.zip`: the store build, without the test panel.
 
@@ -21,15 +21,14 @@ The listing's "Good to know" section and the reviewer test steps are updated in 
   - Follower lists with full names (92/94).
 - Results preview: "Show all rows and all columns", with row numbers (0.5.7 test: 20 rows, 15 columns).
 - Facebook page details (0.5.9 test on NASA): name, category ("Government organization"), bio, email and followers all correct.
+- Facebook page websites (0.5.11 test): only the page's own links (2 of 2). The page's action button ("Sign up", "Shop now"…) has its own column, actionLink.
 - Facebook comments (0.5.8 test, 75 of 126):
   - No dates as comment text (was 7).
   - Photo comments kept as "[photo / GIF]" (5) and GIFs as "[GIF]" (1).
   - Every author link has its profile id (22 were missing).
 
-## Changed in 0.5.10–0.5.11, not yet confirmed on a real page
+## Not confirmed on a real page
 
-- Websites: only the page's own links, not links inside its posts. 0.5.9 also listed a newsletter link from a post, giving 3 websites instead of 2.
-- The page's action button link ("Sign up", "Shop now"…) goes in its own column, actionLink, not in websites. On NASA, Sign up leads to a newsletter form.
 - Pinned posts marked "pinned": unproven (NASA had none).
 
 ## Removed
