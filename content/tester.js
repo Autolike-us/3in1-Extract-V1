@@ -41,14 +41,13 @@
         <label for="limit">How many (limit)</label><input id="limit" type="number" min="1" max="5000" value="20">
         <label for="speed">Speed</label><select id="speed"><option value="gentle">Gentle</option><option value="normal" selected>Normal</option><option value="fast">Fast</option></select>
         <label><input id="media" type="checkbox" checked style="width:auto"> Include photos/videos</label>
-        ${id === 'facebook' ? '<label><input id="dates" type="checkbox" style="width:auto"> Get Facebook post dates (slower)</label>' : ''}
         <button class="go" id="start">▶ Start</button><button id="stop" disabled>■ Stop</button><button id="last">Show last result</button>
         <div class="s" id="status">Ready.</div><div id="out"></div>`;
       $('#min').onclick = () => { min = true; form(); };
       $('#start').onclick = async () => {
         const kind = $('#kind').value, k = page.kinds.find((x) => x.id === kind);
         $('#start').disabled = true; $('#status').textContent = 'Starting…'; $('#out').innerHTML = '';
-        const r = await send({ type: 'tester:start', kind, goto: k.goto, platform: id, label: def.name + ' · ' + k.label, opts: { limit: Math.max(1, +$('#limit').value || 20), delayMs: SPEED[$('#speed').value], media: $('#media').checked, dates: !!($('#dates') && $('#dates').checked) } });
+        const r = await send({ type: 'tester:start', kind, goto: k.goto, platform: id, label: def.name + ' · ' + k.label, opts: { limit: Math.max(1, +$('#limit').value || 20), delayMs: SPEED[$('#speed').value], media: $('#media').checked } });
         if (!r.ok) { $('#start').disabled = false; $('#status').textContent = 'Could not start: ' + (r.error || 'unknown error'); return; }
         runId = r.runId; $('#stop').disabled = false; watch();
       };

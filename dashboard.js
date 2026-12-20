@@ -120,7 +120,6 @@
           <div><label for="oLimit">How many items (max)</label><input id="oLimit" type="number" min="1" max="50000" value="${S.opts.limit}"><div class="sub">We stop earlier if the page runs out.</div></div>
           <div><label>Speed</label><div class="seg" id="oSpeed">${['gentle', 'normal', 'fast'].map((s) => `<button data-s="${s}" class="${S.opts.speed === s ? 'on' : ''}">${s[0].toUpperCase() + s.slice(1)}</button>`).join('')}</div><div class="sub">Gentle is the kindest to your account.</div></div>
           <div><label>Media</label><label class="switch"><input id="oMedia" type="checkbox" ${S.opts.media ? 'checked' : ''}> Keep photo &amp; video links</label><div class="sub">Needed for the media ZIP download.</div></div>
-          ${S.platform === 'facebook' && S.kind === 'posts' ? `<div><label>Post dates</label><label class="switch"><input id="oDates" type="checkbox" ${S.opts.dates ? 'checked' : ''}> Get post dates (slower)</label><div class="sub">Facebook hides most post dates. With this on, Aurora opens each post's page (up to 40) to find its date. Off: dates are often blank.</div></div>` : ''}
         </div>
         <div class="actions"><button class="btn primary big" id="goBtn">▶ Start extracting</button><span class="note">You can stop any time — what's collected is kept.</span></div>
       </div>`;
@@ -128,7 +127,6 @@
     $('#oSpeed').onclick = (e) => { const b = e.target.closest('[data-s]'); if (b) { S.opts.speed = b.dataset.s; renderOpts(); } };
     if ($('#oLimit')) $('#oLimit').onchange = (e) => { S.opts.limit = Math.max(1, Math.min(50000, +e.target.value || 200)); };
     if ($('#oMedia')) $('#oMedia').onchange = (e) => { S.opts.media = e.target.checked; };
-    if ($('#oDates')) $('#oDates').onchange = (e) => { S.opts.dates = e.target.checked; };
     $('#goBtn').onclick = startRun;
   }
   async function startRun() {

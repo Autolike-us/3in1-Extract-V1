@@ -65,7 +65,7 @@ You are responsible for following each platform's terms and the privacy, data-pr
 
 GOOD TO KNOW
 • Each run happens in a small Aurora window of its own, and your tab is left alone. Keep that small window visible while it works: Chrome pauses a covered or minimized window, and the site stops loading more
-• Facebook post dates: Facebook hides most of them on the page, so the date column is often blank. Tick "Get post dates (slower)" to look each one up
+• Facebook post dates: Facebook hides them on Pages, so the date column is usually blank
 • Facebook comments: on posts with many comments, Aurora collects the comments Facebook loads for it, which can be a part of the total (about 60% in our tests on a large post)
 • Platforms change their pages often. If something does not extract correctly, press "Copy debug report" (it contains no passwords or personal data) and post it in our Telegram channel "Aurora Studios Report" or email support@getaurorastudios.com — you can also request features there
 • Aurora Extract is free. It includes clearly labelled links to Aurora Studios, our separate paid automation extensions, on getaurorastudios.com

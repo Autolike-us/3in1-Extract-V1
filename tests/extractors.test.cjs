@@ -486,5 +486,19 @@ function mkCtx(limit = 100) { return `(()=>{const rows=[];const ctx={opts:{},lim
   check('FB posts: with "Get post dates" off, no post page is opened', tp7.calls === 0 && tp7.rows.length === 2, JSON.stringify(tp7));
   check('FB posts: the pinned post is kept and marked pinned; feed posts are not', tp7.rows[0].pinned === true && !tp7.rows[1].pinned, JSON.stringify(tp7.rows));
 
+
+  // ---- 0.5.8: the 0.5.7 retest (name "Chats", Intro lines in a new order, dates/GIPHY as comment text, profile.php authors)
+  await load('https://www.facebook.com/NASA', `<div role="navigation"><h1>Chats</h1></div><div role="main"><div>28M followers • 52 following</div><div>Government organization</div><div>NASA - National Aeronautics and Space Administration</div><div>Explore the universe and discover our home planet. There's space for everybody. ✨</div><div>Links</div></div>`, ...F, 'content/facebook.js');
+  await pg.evaluate(() => { document.title = '(3) NASA - National Aeronautics and Space Administration | Facebook'; });
+  const pi8 = await run('facebook', 'page_info');
+  check('FB page details: the name is the page, not the "Chats" sidebar; category and bio found whatever their order (exact lines from the 0.5.7 log)', pi8[0].name === 'NASA - National Aeronautics and Space Administration' && pi8[0].category === 'Government organization' && pi8[0].bio === "Explore the universe and discover our home planet. There's space for everybody. ✨", JSON.stringify(pi8[0]));
+  await load('https://www.facebook.com/NASA/posts/pfbid0AAA', `<div role="main"><div role="article"><a href="https://www.facebook.com/NASA">NASA</a><div dir="auto">Post text</div><div id="list">
+    ${cmt(51, 'Ann Lee', 'Friday, December 18 at 1:55 PM', '2d').replace('<div dir="auto">Friday, December 18 at 1:55 PM</div>', '<span dir="auto">Friday, December 18 at 1:55 PM</span><img src="https://x/photo.jpg" alt="May be an image">')}
+    ${cmt(52, 'Bo Chen', 'GIPHY', '1h')}
+    ${cmt(53, 'Cy Dee', 'Nice one', '3h').replace(/https:\/\/www\.facebook\.com\/cy\.dee\?comment_id=/g, 'https://www.facebook.com/profile.php?id=100012345&comment_id=')}
+  </div></div></div>`, ...F, 'content/facebook.js');
+  const fc8 = await run('facebook', 'comments');
+  const byA = (n) => fc8.find((r) => r.author === n) || {};
+  check('FB comments: a date is never kept as the text (photo comment marked), GIPHY becomes [GIF], profile.php authors keep their id', byA('Ann Lee').text === '[photo / GIF]' && byA('Bo Chen').text === '[GIF]' && byA('Cy Dee').authorUrl === 'https://www.facebook.com/profile.php?id=100012345', JSON.stringify(fc8.map((r) => [r.author, r.text, r.authorUrl])));
   await browser.close(); done();
 })().catch((e) => { console.error(e); process.exit(1); });
