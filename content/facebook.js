@@ -9,6 +9,23 @@
   const VIDEOS = {};
   const RANK = { hd_src_no_ratelimit: 6, hd_src: 5, browser_native_hd_url: 5, playable_url_quality_hd: 4, sd_src_no_ratelimit: 3, browser_native_sd_url: 3, sd_src: 2, progressive_url: 2, playable_url: 1 };
   const addVideo = (id, url, q) => { if (id && url && (!VIDEOS[id] || VIDEOS[id].q < q)) VIDEOS[id] = { url, q }; };
+  const TIMES = {}; // post id (pfbid / number) -> creation time (unix seconds), from Facebook's own page data
+  document.addEventListener('aurora-fb-times', (e) => { try { Object.assign(TIMES, JSON.parse(e.detail)); } catch (_) {} });
+  /** Same for the data inlined in the page when it first loaded (the first posts). */
+  const timeScanned = new WeakSet();
+  function scanTimes() {
+    for (const sc of document.scripts) {
+      if (timeScanned.has(sc)) continue; timeScanned.add(sc);
+      const t = sc.textContent || ''; if (t.indexOf('creation_time') < 0) continue;
+      const re = /"creation_time":(\d{10})/g; let m;
+      while ((m = re.exec(t))) {
+        const a = Math.max(0, m.index - 4000), win = t.slice(a, m.index + 4000);
+        let best = null, bd = 1e9; const idRe = /(pfbid0\w{20,})|\\?\/posts\\?\/(\d{8,})|"post_id":"(\d{8,})"/g; let k;
+        while ((k = idRe.exec(win))) { const d = Math.abs(a + k.index - m.index); if (d < bd) { bd = d; best = k[1] || k[2] || k[3]; } }
+        if (best && !TIMES[best]) TIMES[best] = Number(m[1]);
+      }
+    }
+  }
   document.addEventListener('aurora-fb-media', (e) => { try { for (const v of JSON.parse(e.detail)) addVideo(v.id, v.url, v.q); } catch (_) {} });
   document.dispatchEvent(new CustomEvent('aurora-fb-replay'));
   const scanned = new WeakSet();
@@ -105,18 +122,62 @@
   }
 
   /* ---------- helpers ---------- */
-  function articleList() { return A.qa('[role="article"]').filter((a) => !a.closest('[role="complementary"], [role="navigation"], [role="banner"]') && ( !a.parentElement.closest('[role="article"]') || a.querySelector('a[href*="comment_id"]') === null)); }
+  /** A post the page pinned to the top, or one in its "Featured" box: kept, but marked, because it is not in feed order. */
+  function isPinned(art) {
+    if (A.qa('[aria-label]', art).some((e) => /^(pinned( post)?|featured)$/i.test((e.getAttribute('aria-label') || '').trim()))) return true;
+    if ((art.innerText || '').split('\n').slice(0, 6).some((l) => /^(pinned post|pinned|featured)$/i.test(l.trim()))) return true;
+    const box = art.closest('section, [role="region"], [aria-label]'); return !!(box && box !== art && /featured|pinned/i.test(box.getAttribute('aria-label') || ''));
+  }
+  const DATE_LIKE = /^((mon|tues|wednes|thurs|fri|satur|sun)day,? )?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}(,? \d{4})?( at \d{1,2}:\d{2}\s?[AP]M)?$|^\d{1,2}\/\d{1,2}\/\d{2,4}$/i;
+  const TIME_RE = /^(\d+\s?(s|m|h|d|w|y|sec|min|mins|hr|hrs|hour|hours|day|days|week|weeks|wk|wks|yr|yrs|year|years)( ago)?|just now|yesterday|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}(, \d{4})?( at [\d:]+\s?[AP]M)?)$/i;
+  /** A comment's own id from a link: reply_comment_id wins over comment_id (Facebook puts both on a reply). Base64 ids are decoded. */
+  function commentIdOf(href) {
+    let u; try { u = new URL(href, location.href); } catch (_) { return ''; }
+    const v = u.searchParams.get('reply_comment_id') || u.searchParams.get('comment_id') || '';
+    if (/^\d+$/.test(v)) return v;
+    try { const d = atob(v); const m = d.match(/_(\d+)$/) || d.match(/(\d{6,})$/); return m ? m[1] : v; } catch (_) { return v; }
+  }
+  /** On a page or profile timeline the author of its own posts is the page itself. */
+  const pageName = () => (/^\/(groups|watch|marketplace|search)\b/.test(location.pathname) ? '' : A.txt(A.q('[role="main"] h1')) || '');
+  /** Post cards in the page's main column. Comments (articles inside a post, or labelled "Comment by …"), the notifications
+   *  list, chat and side columns are never posts. Newer layouts mark feed posts with aria-posinset / TimelineFeedUnit instead. */
+  const NOT_FEED = '[role="complementary"], [role="navigation"], [role="banner"], [aria-label*="otification" i], [data-pagelet*="otification" i]';
+  function articleList() {
+    const main = A.q('[role="main"]') || document;
+    const cands = A.qa('[role="article"], [aria-posinset], [data-pagelet^="TimelineFeedUnit"], [data-pagelet^="FeedUnit"]', main);
+    const out = [];
+    for (const a of cands) {
+      if (a.closest(NOT_FEED)) continue;
+      if (/^comment|comment by|reply by/i.test(a.getAttribute('aria-label') || '')) continue;
+      const up = a.parentElement && a.parentElement.closest('[role="article"], [aria-posinset], [data-pagelet^="TimelineFeedUnit"], [data-pagelet^="FeedUnit"]');
+      if (up && main.contains(up)) continue; // inside another card: a comment, or the inner box of the same post
+      out.push(a);
+    }
+    return out;
+  }
+  /** One key per post whatever link form we saw it under (pfbid, numeric id, story_fbid, video id). */
+  function postKey(url) {
+    const u = String(url || '');
+    const m = u.match(/(pfbid\w+)/) || u.match(/\/(?:posts|videos|reel|permalink)\/(\d+)/) || u.match(/[?&](?:story_fbid|fbid|v)=(\d+)/);
+    return m ? m[1] : u.split('?')[0];
+  }
+  const POST_LINK_RANK = (h) => (/comment_id|reply_comment|\/notifications/.test(h) ? -1 : /\/posts\/|\/permalink|story_fbid/.test(h) ? 3 : /\/videos\/|\/reel\/|\/watch/.test(h) ? 2 : 1);
 
   function parsePost(art) {
     A.expandText(art);
-    const link = A.qa('a[href]', art).find((a) => POST_HREF.test(a.getAttribute('href')));
+    // the post's own link (its date), not a photo inside it or a comment under it
+    const link = A.qa('a[href]', art).filter((a) => POST_HREF.test(a.getAttribute('href')) && POST_LINK_RANK(a.getAttribute('href')) >= 0).sort((x, y) => POST_LINK_RANK(y.getAttribute('href')) - POST_LINK_RANK(x.getAttribute('href')))[0];
     const url = link ? A.abs(link.href.split('&__cft__')[0].split('?__cft__')[0]) : '';
-    const authorEl = A.q('h2 a, h3 a, h4 a, strong a', art) || A.q('a[role="link"][href*="facebook.com/"]', art);
+    const authorEl = A.q('[data-ad-rendering-role="profile_name"] a, h2 a, h3 a, h4 a, strong a, h2 span a, [data-ad-rendering-role="profile_name"] [role="link"]', art) || A.qa('a[role="link"][href]', art).find((a) => profileOf(a.href) && A.txt(a).length > 1 && A.txt(a).length < 80);
     const msgEl = A.q('[data-ad-preview="message"], [data-ad-comet-preview="message"]', art);
     let text = A.txt(msgEl);
     if (!text) text = A.qa('div[dir="auto"]', art).map(A.txt).sort((a, b) => b.length - a.length)[0] || '';
-    const times = A.qa('a[href] , a[aria-label], a[role="link"] span', art).filter((e) => e.tagName !== 'A' || POST_HREF.test(e.getAttribute('href') || '') || e.hasAttribute('aria-label')).map((e) => e.getAttribute('aria-label') || A.txt(e)).filter((t) => /^(\d+\s?[smhdwy]|just now|yesterday|\w+ \d{1,2}(, \d{4})?|\d+ (sec|min|hour|day|week|month|year))/i.test(t));
-    const reactions = A.q('[aria-label*="reaction" i], [aria-label*="like" i]', art);
+    // the post's date: on its own link first; never a comment's date ("2h" under a comment links to ?comment_id=…)
+    const inComment = (e) => { const c = e.closest('[role="article"]'); return (c && c !== art && art.contains(c)) || /comment_id/.test((e.closest('a') || e).getAttribute('href') || ''); };
+    const times = [link, ...A.qa('a[href] , a[aria-label], a[role="link"] span', art)].filter((e) => e && !inComment(e) && (e.tagName !== 'A' || POST_HREF.test(e.getAttribute('href') || '') || e.hasAttribute('aria-label'))).map((e) => e.getAttribute('aria-label') || A.txt(e)).filter((t) => TIME_RE.test(String(t).trim()) || /^\d+ (sec|min|hour|day|week|month|year)s? ago$/i.test(String(t).trim()));
+    const reactions = A.q('[aria-label*="reaction" i], [aria-label^="Like:" i], [aria-label*="like" i]', art);
+    /* counts are often only in aria-labels ("1.2K comments", "345 shares", "All reactions: 4.5K") */
+    const labels = A.qa('[aria-label]', art).map((e) => e.getAttribute('aria-label') || '').join('\n');
     const text2 = A.txt(art);
     /* newer layouts show the count as its own line ("All reactions:" / "1.2K") just before "34 comments" */
     const lines = (art.innerText || '').split('\n').map((l) => l.trim()).filter(Boolean);
@@ -126,7 +187,7 @@
       for (let i = ci - 1; ci > 0 && i >= Math.max(0, ci - 3); i--) if (/^[\d.,]+\s?[KkMm]?$/.test(lines[i])) return lines[i];
       return '';
     })();
-    const numAfter = (re) => { const m = text2.match(re); return m ? A.parseCount(m[1]) : null; };
+    const numAfter = (re) => { const m = text2.match(re) || labels.match(re); return m ? A.parseCount(m[1]) : null; };
     const media = A.dedupeMedia([
       ...A.mediaFromImgs(art, 200),
       ...A.qa('video', art).filter((v) => /^https?:/.test(v.currentSrc || v.src || '')).map((v) => ({ type: 'video', url: v.currentSrc || v.src })),
@@ -138,10 +199,11 @@
     if (hasVideoEl && !vids.length) videoMissing = true;
     const diag = hasVideoEl || vids.length ? { hasVideoEl, ids: vids.length, known: vids.filter((i) => VIDEOS[i]).length, links: A.qa('a[href]', art).map((a) => a.getAttribute('href') || '').filter((h) => /video|reel|watch/i.test(h)).slice(0, 3).map((h) => h.replace(/\d{6,}/g, '<id>').replace(/pfbid\w+/g, 'pfbid').slice(0, 60)) } : null;
     return {
-      _diag: diag, id: url || undefined, url, ...(vids.length ? { videoIds: vids } : {}), ...(videoMissing ? { videoMissing: true } : {}),
-      author: A.txt(authorEl), authorUrl: authorEl ? A.abs(authorEl.href.split('?')[0]) : '',
-      text, postedAt: times[0] || '',
-      reactions: reactions ? A.parseCount(reactions.getAttribute('aria-label')) || A.parseCount(A.txt(reactions)) || (reactLine ? A.parseCount(reactLine) : null) : (reactLine ? A.parseCount(reactLine) : null),
+      _timeEl: link || null, _diag: diag,
+      ...(isPinned(art) ? { pinned: true } : {}), id: url || undefined, url, ...(vids.length ? { videoIds: vids } : {}), ...(videoMissing ? { videoMissing: true } : {}),
+      author: A.txt(authorEl) || pageName(), authorUrl: authorEl && authorEl.href ? A.abs(authorEl.href.split('?')[0]) : '',
+      text, postedAt: (url && TIMES[postKey(url)] ? new Date(TIMES[postKey(url)] * 1000).toISOString() : '') || times[0] || '',
+      reactions: (reactions ? A.parseCount(reactions.getAttribute('aria-label')) || A.parseCount(A.txt(reactions)) : null) || (reactLine ? A.parseCount(reactLine) : null) || numAfter(/all reactions:?\s*([\d.,]+\s?[KkMm]?)/i) || numAfter(/([\d.,]+\s?[KkMm]?)\s+reactions?/i),
       comments: numAfter(/([\d.,KkMm]+)\s+comments?/i), shares: numAfter(/([\d.,KkMm]+)\s+shares?/i),
       emailsInText: c.emails, phonesInText: c.phones, media,
     };
@@ -169,9 +231,49 @@
     return cards;
   }
 
+  /** A short outline of a card (its lines, labels and link kinds, no ids), so a debug log shows how Facebook drew it. */
+  function cardSketch(el) {
+    const L = (el.innerText || '').split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 18).map((x) => x.slice(0, 40));
+    const lab = Array.from(new Set(A.qa('[aria-label]', el).map((e) => (e.getAttribute('aria-label') || '').slice(0, 40)))).slice(0, 14);
+    const links = Array.from(new Set(A.qa('a[href]', el).map((a) => (a.getAttribute('href') || '').replace(/^https?:\/\/[^/]+/, '').split('?')[0].replace(/\d{5,}/g, '#').replace(/pfbid\w+/g, 'pfbid').slice(0, 40)))).slice(0, 10);
+    return JSON.stringify({ tag: el.tagName.toLowerCase(), role: el.getAttribute('role') || '', posinset: el.getAttribute('aria-posinset') || '', pagelet: el.getAttribute('data-pagelet') || '', lines: L, labels: lab, links });
+  }
+
+  /** Facebook scrambles the date text under a post, but shows the full date in a tooltip when you point at it. */
+  /** Last resort for a post's date: its own page carries "creation_time" next to the post's id. */
+  async function dateFromPage(url) {
+    const r = await fetch(url, { credentials: 'include' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const html = await r.text();
+    const key = postKey(url);
+    const times = Array.from(html.matchAll(/"(?:creation_time|publish_time)":(\d{10})/g));
+    if (!times.length) return { t: '', why: `no time in page (${html.length}b${/login|checkpoint/i.test(html.slice(0, 3000)) ? ', login page?' : ''})` };
+    const at = key ? html.indexOf(key) : -1;
+    if (at < 0) return { t: '', why: 'post id not in its page' }; // never guess with another post's time
+    const best = times.reduce((b, m) => (Math.abs(m.index - at) < Math.abs(b.index - at) ? m : b));
+    return { t: new Date(Number(best[1]) * 1000).toISOString(), why: 'next to the post id' };
+  }
+  async function hoverDate(a) {
+    const opts = { bubbles: true, cancelable: true, view: window };
+    const r = a.getBoundingClientRect(); const xy = { clientX: r.left + 3, clientY: r.top + 3 };
+    const before = new Set(A.qa('[role="tooltip"]'));
+    for (const t of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'pointermove', 'mousemove']) a.dispatchEvent(new (t.startsWith('pointer') ? PointerEvent : MouseEvent)(t, { ...opts, ...xy }));
+    let txt = '';
+    for (let i = 0; i < 10 && !txt; i++) {
+      await A.sleep(150);
+      const tip = A.qa('[role="tooltip"]').find((t) => !before.has(t) || A.txt(t)) || null;
+      const v = tip ? A.txt(tip).replace(INVIS, '').trim() : '';
+      if (v && /\d/.test(v) && v.length < 80) txt = v;
+    }
+    for (const t of ['pointerout', 'pointerleave', 'mouseout', 'mouseleave']) a.dispatchEvent(new (t.startsWith('pointer') ? PointerEvent : MouseEvent)(t, { ...opts, ...xy }));
+    return txt;
+  }
+
   async function posts(ctx) {
     const seen = new Set(), retry = {};
     let pull = 0, missing = 0, fails = 0;
+    const dated = { data: 0, hover: 0, page: 0, fetched: 0, none: 0 }; let dateFails = 0;
+    const wantDates = !!ctx.opts.dates;
     const log = (...a) => ctx.log && ctx.log(...a);
     const wantMedia = ctx.opts.media !== false;
     const slow = !!ctx.opts.slow;
@@ -184,15 +286,16 @@
     scanScripts();
     log('info', `video addresses known at start: ${Object.keys(VIDEOS).length}`);
     await A.scrollCollect(ctx, () => {
-      scanScripts();
+      scanScripts(); scanTimes();
       let empty = 0, dup = 0, late = 0;
       const fresh = [];
       const arts = articleList();
       const cards = arts.length < 3 ? permalinkCards() : [];
       for (const art of arts.concat(cards)) {
         const row = parsePost(art);
-        const key = row.url || (row.author + row.text.slice(0, 60));
+        const key = row.url ? postKey(row.url) : (row.author + row.text.slice(0, 60));
         if (!row.url && !row.text && !row.media.length) { empty++; continue; }
+        if (row.url) row.id = key;
         if (seen.has(key)) { dup++; continue; }
         // slow mode: a post that has not drawn its numbers yet gets two more looks before we accept it as it is
         if (slow && row.reactions == null && row.comments == null && (retry[key] = (retry[key] || 0) + 1) <= 2) { late++; continue; }
@@ -200,6 +303,8 @@
         fresh.push(row);
       }
       pull++;
+      if (pull === 1 && arts[0]) log('info', 'first post card (for diagnosis)', cardSketch(arts[0]));
+      if (pull === 3) log('info', `post times known from page data: ${Object.keys(TIMES).length}; dated rows so far: ${fresh.filter((r) => r.postedAt).length}/${fresh.length}`);
       if (pull <= 3 || pull % 5 === 0 || !fresh.length) log('info', `pull ${pull}: hidden=${document.hidden} articles=${arts.length} permalinkCards=${cards.length} new=${fresh.length} empty=${empty} dup=${dup}${slow ? ' late=' + late : ''}`);
       return fresh;
     }, { async: true, process: async (fresh) => {
@@ -215,40 +320,117 @@
           } catch (e) { fails++; log('warn', 'could not open post page: ' + e.message, fails >= 3 ? 'giving up on page lookups for this run' : ''); }
           await ctx.pause();
         }
+        // the slow ways to find a date (pointing at the date, opening the post's page) only when the person asked for dates
+        if (wantDates && !row.postedAt && row._timeEl && row._timeEl.isConnected) {
+          const t = await hoverDate(row._timeEl);
+          if (t) { row.postedAt = t; dated.hover++; }
+        } else if (row.postedAt) dated.data++;
+        if (wantDates && !row.postedAt && row.url && dated.fetched < 40 && dateFails < 3) {
+          dated.fetched++;
+          try { const d = await dateFromPage(row.url); if (d.t) { row.postedAt = d.t; dated.page++; } if (dated.fetched <= 2) log('info', 'post date from its page: ' + (d.t ? 'found' : 'not found'), d.why); dateFails = 0; }
+          catch (e) { dateFails++; log('warn', 'could not open post page for its date: ' + e.message, dateFails >= 3 ? 'giving up on dates for this run' : ''); }
+          await ctx.pause();
+        }
+        if (!row.postedAt) dated.none++;
+        delete row._timeEl;
         delete row._diag;
         if (row.videoMissing) missing++;
         added += ctx.emit(row);
       }
       ctx.progress(); return added;
     }, patience: slow ? 6 : 8, slow, hydrated: slow ? visibleReady : undefined, nudge: slow ? null : () => { const l = lastArticle(); if (l) l.scrollIntoView({ block: 'end' }); } });
+    log('info', `post dates${wantDates ? '' : ' (slower date search is off)'}: ${dated.data} from page data, ${dated.hover} from the date tooltip, ${dated.page} from the post's page, ${dated.none} not found`, Object.keys(TIMES).slice(0, 3).map((k) => k.slice(0, 14)).join(' , '));
+    if (ctx.setWarning && !wantDates && dated.none > dated.data) ctx.setWarning('Most post dates are blank: Facebook hides post dates on Pages, so Aurora cannot read them.');
     if (ctx.setWarning && missing) ctx.setWarning(`${missing} video post${missing > 1 ? 's' : ''} saved without the video file — Facebook didn't expose it. Reload the page, scroll down once so the videos load, then run again.`);
   }
 
+  /** Comments the newer layout draws without role="article": find each comment by its "Reply" control and take the box around it
+   *  that holds the commenter's link and the text. */
+  function commentBoxes(scope) {
+    const out = [];
+    for (const b of A.qa('[role="button"], div[role="button"] span, span', scope)) {
+      if (!/^(reply|responder|répondre|antworten|rispondi|responder a)$/i.test(A.txt(b))) continue;
+      let el = b;
+      for (let i = 0; i < 8 && el.parentElement && el.parentElement !== scope; i++) {
+        el = el.parentElement;
+        if (A.q('a[href]', el) && A.qa('div[dir="auto"], span[dir="auto"]', el).some((d) => A.txt(d).length > 0) && (el.innerText || '').split('\n').filter((x) => x.trim()).length >= 3) break;
+      }
+      if (!out.includes(el)) out.push(el);
+    }
+    return out.filter((el) => !out.some((o) => o !== el && el.contains(o))); // keep the smallest box per comment
+  }
   async function comments(ctx) {
-    const scope = A.q('[role="dialog"] [role="article"]')?.closest('[role="dialog"]') || document;
+    const scope = A.q('[role="dialog"] [role="article"]')?.closest('[role="dialog"]') || A.q('[role="main"]') || document;
+    const log = (...a) => ctx.log && ctx.log(...a);
+    // the comments list may be closed under the post: open it once ("107 comments")
+    if (!A.qa('[role="article"][aria-label*="omment" i]', scope).length) {
+      const opener = A.qa('[role="button"], span[dir="auto"]', scope).find((e) => /^[\d.,]+\s?[KkMm]?\s+comments?$/i.test(A.txt(e)));
+      if (opener) { log('info', 'comments: opening the comments list'); try { (opener.closest('[role="button"]') || opener).click(); } catch (_) {} await A.sleep(2000); }
+    }
+    /* Facebook shows "Most relevant" comments first (a short list). Switch the list to "All comments". */
+    const SORT = /^(most relevant|newest|top comments|all comments|relevance|más relevantes|todos los comentarios)\b/i;
+    const sortIn = (root) => A.qa('[role="button"], [aria-haspopup], span[dir="auto"], span, div', root).find((e) => A.txt(e).length < 40 && SORT.test(A.txt(e).replace(INVIS, '').trim()));
+    const sorterText = sortIn(scope) || sortIn(document);
+    const sorter = sorterText && (sorterText.closest('[role="button"], [aria-haspopup]') || sorterText);
+    if (sorter && !/^all comments$/i.test(A.txt(sorter))) {
+      try { sorter.click(); } catch (_) {}
+      let item = null;
+      for (let i = 0; i < 12 && !item; i++) { await A.sleep(300); item = A.qa('[role="menuitem"], [role="menuitemradio"], [role="option"], [role="menu"] [role="button"]').find((e) => /^all comments/i.test(A.txt(e))); }
+      if (item) { try { (item.closest('[role="menuitem"], [role="menuitemradio"], [role="option"], [role="button"]') || item).click(); } catch (_) {} await A.sleep(2500); log('info', 'comments: switched the list to "All comments"'); }
+      else { log('warn', 'comments: could not switch to "All comments" — reading the comments Facebook shows'); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); }
+    } else log('info', `comments: list order ${sorter ? '"' + A.txt(sorter) + '"' : 'control not found'}`, sorter ? '' : JSON.stringify(Array.from(new Set(A.qa('[role="button"], [aria-haspopup], span', document).filter((e) => /relevant|newest|comments|sort|filter|order/i.test(A.txt(e))).concat(A.qa('[role="button"], [aria-haspopup]', scope)).map((e) => A.txt(e).replace(INVIS, '').slice(0, 30)).filter((t) => t && t.length < 30))).slice(0, 25)));
+    const clicked = new WeakMap(); let clicks = 0; // Facebook may reuse the same button for the next batch: press again after a few seconds
+    const MORE = /^(view|see) (more|previous|all|\d+ more|\d+ previous)\b.*(comments?|repl(y|ies))|^view (all )?\d+ repl(y|ies)|^\d+ repl(y|ies)$|^(more|previous) comments|^.+ replied\b.*repl(y|ies)/i;
     const clickMore = () => {
+      const c0 = clicks;
       for (const b of A.qa('[role="button"], span[dir="auto"]', scope)) {
-        const t = A.txt(b).toLowerCase();
-        if (/^(view|see) (more|\d+ more|all)\b.*(comments|replies)|^view \d+ repl|^(more|previous) comments/.test(t)) { try { b.click(); } catch (_) {} }
+        const t = A.txt(b);
+        if (t.length > 60 || !MORE.test(t)) continue;
+        const btn = b.closest('[role="button"]') || b;
+        if (Date.now() - (clicked.get(btn) || 0) < 1500) continue; clicked.set(btn, Date.now()); clicks++;
+        try { btn.click(); } catch (_) {}
       }
+      return clicks > c0;
     };
-    const seen = new Set();
+    let pressed = false;
+    const seen = new Set(), skip = { noAuthor: 0, noText: 0, dup: 0 };
+    let pulls = 0;
+    // on a post's own page the comments often scroll inside a box, not the page
+    const boxScroller = () => { const b = A.qa('[role="article"][aria-label*="omment" i]', scope).pop(); for (let el = b && b.parentElement; el && el !== document.body; el = el.parentElement) { if (el.scrollHeight > el.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return el; } return null; };
     await A.scrollCollect(ctx, () => {
-      clickMore();
+      pressed = clickMore();
       let added = 0;
-      for (const el of A.qa('[role="article"][aria-label*="omment" i], [role="article"] [role="article"]', scope)) {
-        const authorEl = A.q('a[role="link"]', el);
-        const body = A.qa('div[dir="auto"]', el).map(A.txt).filter(Boolean).sort((a, b) => b.length - a.length)[0] || '';
+      let boxes = A.qa('[role="article"][aria-label*="omment" i], [role="article"] [role="article"]', scope);
+      if (!boxes.length) boxes = commentBoxes(scope);
+      if (pulls++ < 2) log('info', `comments pull: articles=${A.qa('[role="article"]', scope).length} boxes=${boxes.length} hidden=${document.hidden}`, boxes[0] ? cardSketch(boxes[0]) : '');
+      for (const el of boxes) {
+        // only this comment's own parts, not the replies nested inside it
+        const own = (sel) => A.qa(sel, el).filter((x) => { const c = x.parentElement && x.parentElement.closest('[role="article"]'); return !c || c === el || !el.contains(c); });
+        const links = own('a[href]');
+        // the name link (Facebook adds ?comment_id=… to it, so that must not rule it out)
+        const authorEl = links.find((a) => { const t = A.txt(a); return t.length > 1 && t.length < 80 && !TIME_RE.test(t) && profileOf(a.href); }) || links.find((a) => A.txt(a).length > 1 && A.txt(a).length < 80 && !TIME_RE.test(A.txt(a)));
         const author = A.txt(authorEl);
-        if (!author || !body) continue;
-        const permalink = A.qa('a[href*="comment_id"]', el)[0];
-        const key = permalink ? permalink.href : author + body;
-        if (seen.has(key)) continue; seen.add(key);
-        const t = A.qa('a[href*="comment_id"] ,li a, a[aria-label]', el).map((a) => a.getAttribute('aria-label') || A.txt(a)).find((x) => /\d/.test(x) && x.length < 24) || '';
-        added += ctx.emit({ id: key, author, authorUrl: authorEl ? A.abs(authorEl.href.split('?')[0]) : '', text: body, postedAt: t, url: permalink ? A.abs(permalink.href) : '' });
+        const JUNK = /^(reply|like|see translation|edited|author|top fan|follow|share|·|\d+|hide|see more|most relevant|all comments|view (all )?\d* ?repl(y|ies)|.* replied)$/i;
+        let body = own('div[dir="auto"], span[dir="auto"]').map(A.txt).filter((t) => t && t !== author && !TIME_RE.test(t) && !DATE_LIKE.test(t) && !JUNK.test(t)).sort((a, b) => b.length - a.length)[0] || '';
+        if (!body) { // text not in a dir="auto" box: take this comment's own lines (its replies' lines left out)
+          const nested = new Set(A.qa('[role="article"]', el).filter((x) => x !== el).flatMap((x) => (x.innerText || '').split('\n').map((l) => l.trim())));
+          body = (el.innerText || '').split('\n').map((l) => l.replace(INVIS, '').trim()).filter((l) => l && !l.includes(author) && !nested.has(l) && !TIME_RE.test(l) && !DATE_LIKE.test(l) && !JUNK.test(l)).sort((a, b) => b.length - a.length)[0] || '';
+        }
+        // a comment that is only a photo, GIF or sticker has no text: keep it, marked
+        let gif = /^giphy$/i.test(body); if (gif) body = '';
+        const pic = gif || (!body && own('img, video, [role="img"], a[href*="/photo"]').some((m) => m.tagName === 'VIDEO' || m.tagName === 'A' || Math.max(m.width || 0, m.naturalWidth || 0, m.clientWidth || 0) > 60 || /giphy|sticker|gif/i.test((m.getAttribute('alt') || '') + (m.getAttribute('aria-label') || '') + (m.src || ''))));
+        if (!author || (!body && !pic)) { skip[!author ? 'noAuthor' : 'noText']++; if (skip.noText === 1 && author && !body) log('info', 'comment without text (for diagnosis)', cardSketch(el)); continue; }
+        const cid = links.map((a) => commentIdOf(a.href)).find(Boolean) || '';
+        const key = cid || author + '|' + body.slice(0, 80);
+        if (seen.has(key)) { skip.dup++; continue; } seen.add(key);
+        const timeEl = links.find((a) => TIME_RE.test(A.txt(a))) || own('[aria-label]').find((e) => TIME_RE.test(e.getAttribute('aria-label') || ''));
+        const t = timeEl ? (TIME_RE.test(A.txt(timeEl)) ? A.txt(timeEl) : timeEl.getAttribute('aria-label')) : '';
+        const post = location.href.split('?')[0];
+        added += ctx.emit({ id: key, author, authorUrl: authorEl ? ((profileOf(authorEl.href) || {}).url || A.abs(authorEl.href.split('?')[0])) : '', text: body || (gif ? '[GIF]' : '[photo / GIF]'), postedAt: t, url: cid ? post + '?comment_id=' + encodeURIComponent(cid) : post });
       }
+      if (pulls <= 3 || pulls % 10 === 0) log('info', `comments read: ${added} new, skipped ${JSON.stringify(skip)}, "view more" pressed ${clicks}`, pulls === 2 ? JSON.stringify(A.qa('[role="button"]', scope).map(A.txt).filter((t) => t && t.length < 50 && /comment|repl|more|previous/i.test(t)).slice(0, 12)) : '');
       ctx.progress(); return added;
-    }, { patience: 6 });
+    }, { patience: 8, container: boxScroller, async: true, process: async (n) => { if (pressed) await A.sleep(1800); return n; } });
   }
 
   async function groupMembers(ctx) {
@@ -310,14 +492,45 @@
     });
   }
 
+  const INVIS = /[\u200b-\u200f\u2060\ufeff\u00ad]/g;
+  const NOT_CATEGORY = /^(sign up|log in|create new account|forgot password|not now|follow|following|message|like|liked|see all|see more|more|share|search|links|contact info|·.*)$/i;
+  /** The lines under "28M followers • 52 following" once Facebook has drawn them (it fills the Intro in a moment later). */
+  async function introLines(ctx) {
+    let L = [];
+    for (let i = 0; i < 16; i++) {
+      L = A.qa('[role="main"]').map((m) => m.innerText || '').join('\n').split('\n').map((x) => x.replace(INVIS, '').trim()).filter(Boolean);
+      const f = L.findIndex((x) => /\bfollowers?\b/i.test(x) && x.length < 80);
+      const after = f >= 0 ? L.slice(f + 1, f + 6) : [];
+      if (after.some((x) => x.length > 12 && !/^·/.test(x) && !NOT_CATEGORY.test(x))) break;
+      if (i === 0) ctx.log && ctx.log('info', 'page details: waiting for the Intro to draw');
+      if (i === 3) { const el = document.scrollingElement || document.documentElement; el.scrollBy({ top: 400 }); }
+      await A.sleep(500);
+    }
+    return L;
+  }
   async function pageInfo(ctx) {
     A.expandText(document);
-    const name = A.txt(A.q('h1')) || A.meta('og:title');
+    const IL = await introLines(ctx);
+    const NOT_NAME = /^(chats?|messenger|notifications|menu|facebook|home|friends|watch|marketplace|groups|search results?|create|contacts)$/i;
+    const titleName = (A.meta('og:title') || document.title || '').replace(/^\(\d+\+?\)\s*/, '').replace(/\s*[|\-–]\s*Facebook\s*$/i, '').trim();
+    const heads = [...A.qa('[role="main"] h1'), ...A.qa('h1')].map((h) => A.txt(h).replace(INVIS, '').trim()).filter((t) => t && !NOT_NAME.test(t));
+    const goodTitle = NOT_NAME.test(titleName) ? '' : titleName;
+    const fi = IL.findIndex((x) => /\bfollowers?\b/i.test(x) && x.length < 80);
+    const above = fi > 0 ? IL.slice(Math.max(0, fi - 3), fi).reverse().find((x) => x.length > 1 && x.length < 100 && !NOT_NAME.test(x) && !NOT_CATEGORY.test(x) && !/^[·•]|\d+\s*(likes|following)/i.test(x)) : '';
+    const name = (goodTitle && heads.find((t) => t === goodTitle)) || heads[0] || goodTitle || above || '';
     const main = A.q('[role="main"]') || document.body;
     const full = main.innerText || '';
     const c = A.contacts(full);
     const links = A.qa('a[href]', main).map((a) => a.href);
-    const ext = links.filter((h) => /l\.facebook\.com\/l\.php/.test(h)).map((h) => { try { return new URL(h).searchParams.get('u'); } catch (_) { return null; } }).filter(Boolean);
+    // the page's own links only: not links inside its posts (a post can link anywhere)
+    const inPost = (a) => !!a.closest('[role="article"], [aria-posinset], [data-pagelet^="TimelineFeedUnit"], [data-pagelet*="FeedUnit"]');
+    const outU = (h) => { if (!/l\.facebook\.com\/l\.php/.test(h)) return null; try { return new URL(h).searchParams.get('u'); } catch (_) { return null; } };
+    // the page's action button ("Sign up", "Shop now", "Book now"…) is not one of its websites: keep it in its own column
+    const CTA = /^(sign up|shop now|book now|learn more|contact us|send email|call now|order now|get quote|apply now|donate|watch video|play game|use app|register|subscribe|start order|see menu|get tickets|buy tickets|install now|visit website|reserve|get directions)$/i;
+    const own = A.qa('a[href]', main).filter((a) => !inPost(a) && outU(a.href));
+    const isCta = (a) => CTA.test((A.txt(a) || a.getAttribute('aria-label') || '').replace(INVIS, '').trim()) || !!a.closest('[role="button"]') && CTA.test(A.txt(a.closest('[role="button"]')).trim());
+    const ext = own.filter((a) => !isCta(a)).map((a) => outU(a.href));
+    const actionLink = (own.find(isCta) && outU(own.find(isCta).href)) || '';
     const mails = A.qa('a[href^="mailto:"]', main).map((a) => a.getAttribute('href').slice(7).split('?')[0]);
     const tels = A.qa('a[href^="tel:"]', main).map((a) => a.getAttribute('href').slice(4));
     const followers = (full.match(/([\d.,]+[KkMm]?)\s+(followers|people follow this)/i) || [])[1];
@@ -325,13 +538,47 @@
     const cover = A.q('img[data-imgperflogname="profileCoverPhoto"]');
     const avatar = A.q('svg[role="img"] image, a[aria-label*="profile" i] img');
     const address = A.txt(A.q('a[href*="google.com/maps"], a[href*="maps.google"]'));
-    const cat = (full.match(/Page\s*·\s*([^\n]+)/) || [])[1] || '';
+    // Facebook may draw several main areas (header, timeline): read the Intro from all of them, and accept
+    // "Page · Category" on one line or split over two or three lines
+    const L = IL.length ? IL : full.split('\n').map((x) => x.replace(INVIS, '').trim()).filter(Boolean);
+    const J = L.join('\n');
+    const cm = J.match(/(?:^|\n)(?:Page|Profile|Página|Perfil)\s*(?:\n\s*)?[·•]\s*(?:\n\s*)?([^\n·•]{2,80})/i);
+    let cat = cm && !NOT_CATEGORY.test(cm[1].trim()) ? cm[1] : '';
+    const intro = L.findIndex((x) => /^(intro|presentación|présentation)$/i.test(x));
+    let introBio = intro >= 0 && L[intro + 1] && !/^(Page|Profile|Página|Perfil)\b/i.test(L[intro + 1]) && !/^[·•]/.test(L[intro + 1]) && L[intro + 1].length > 3 ? L[intro + 1] : '';
+    /* Newer page layout (seen on NASA): no "Intro" title and no "Page ·". Under "28M followers • 52 following" come the bio
+       line(s), then the category on its own line, then "Links" / "Contact info". */
+    if (!cat || !introBio) {
+      const f = L.findIndex((x) => /\bfollowers?\b/i.test(x) && x.length < 80);
+      // headings that end the Intro; buttons ("Sign up", "Follow", "Search") are skipped, not treated as an end
+      const SECTION = /^(links|contact info|details|websites and social links|basic info|photos|videos|reels|posts|about|mentions|reviews|see all|page transparency|featured|events|intro|all|people)$/i;
+      const BUTTON = /^(sign up|log in|follow|following|message|like|liked|search|more|share|see more|create new account|not now)$/i;
+      const pageNm = (name || '').trim();
+      if (f >= 0) {
+        const block = []; let i = f + 1;
+        for (; i < L.length && block.length < 6; i++) {
+          if (SECTION.test(L[i])) break;
+          if (BUTTON.test(L[i]) || /^·/.test(L[i]) || NOT_CATEGORY.test(L[i])) continue;
+          if (pageNm && (L[i] === pageNm || L[i] === titleName)) continue; // the page's name repeated
+          block.push(L[i]);
+        }
+        if (block.length) {
+          // a category is short, a few words, with no sentence ending, link, email or number ("Government organization")
+          const catLike = (x) => x.length <= 50 && x.split(/\s+/).length <= 5 && !/[.!?✨…]$/.test(x) && !/[\u{1F300}-\u{1FAFF}]/u.test(x) && !/https?:|@|\d{3}|\.(com|org|gov|net)\b/.test(x);
+          const ci = block.findIndex(catLike);
+          if (!cat && ci >= 0) cat = block[ci];
+          if (!introBio) introBio = block.filter((x, k) => !(k === ci && cat === x)).join('\n');
+        }
+      }
+    }
+    if (!cat || !introBio) ctx.log && ctx.log('info', `page details: category ${cat ? 'found' : 'NOT found'}, bio ${introBio ? 'found' : 'NOT found'} (main areas: ${A.qa('[role="main"]').length})`, JSON.stringify((() => { const f = L.findIndex((x) => /\bfollowers?\b/i.test(x)); return (intro >= 0 ? L.slice(intro, intro + 12) : f >= 0 ? L.slice(f, f + 12) : L.slice(0, 12)).map((x) => x.slice(0, 50)); })()));
     ctx.emit({
       id: location.pathname + location.search, name, url: location.href.split('?')[0],
       category: cat.trim(), followers: A.parseCount(followers), likes: A.parseCount(likes),
       emails: Array.from(new Set([...mails, ...c.emails])), phones: Array.from(new Set([...tels, ...c.phones])),
-      websites: Array.from(new Set(ext)), address,
-      bio: (A.meta('og:description') || '').slice(0, 500),
+      actionLink,
+      websites: (() => { const m = new Map(); for (const u of ext) { let k = u; try { const x = new URL(u); ['fbclid', 'utm_source', 'utm_medium', 'utm_campaign'].forEach((q) => x.searchParams.delete(q)); k = x.href.replace(/\/$/, ''); } catch (_) {} if (!m.has(k.replace(/^https?:\/\/(www\.)?/, ''))) m.set(k.replace(/^https?:\/\/(www\.)?/, ''), k); } return Array.from(m.values()); })(), address,
+      bio: (introBio || A.meta('og:description') || '').slice(0, 500),
       media: A.dedupeMedia([cover && { type: 'image', url: cover.src }, avatar && { type: 'image', url: avatar.getAttribute('href') || avatar.src }].filter(Boolean)),
     });
     ctx.progress('Tip: open the "About" tab for more contact details.');
@@ -406,6 +653,6 @@
     name: 'Facebook', hosts: /(^|\.)facebook\.com$/, detect,
     kinds: ['page_info', 'posts', 'comments', 'commenters', 'reactors', 'people', 'people_friends', 'people_followers', 'people_following', 'group_info', 'group_members', 'marketplace_list', 'marketplace_item', 'audit'],
     tasks: { audit, page_info: pageInfo, posts, comments, commenters, reactors, people, people_friends: people, people_followers: people, people_following: people, group_info: groupInfo, group_members: groupMembers, marketplace_list: marketplaceList, marketplace_item: marketplaceItem, marketplace_seller: pageInfo },
-    _test: { parsePost, parseListingCard, detect },
+    _test: { parsePost, parseListingCard, detect, articleList, postKey, commentBoxes },
   });
 })();

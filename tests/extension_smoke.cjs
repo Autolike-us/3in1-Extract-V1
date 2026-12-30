@@ -57,7 +57,8 @@ const cdn = https.createServer({ key: fs.readFileSync(tmp + '/k.pem'), cert: fs.
   await dash.click('#kinds [data-k=group_members]'); await dash.click('#goBtn');
   await dash.waitForFunction(() => /Done[\s\S]*Group members/.test(document.querySelector('#liveCard')?.textContent || ''), null, { timeout: 60000 });
   const url = page.url();
-  if (!/\/groups\/9\/members/.test(url)) throw new Error('tab was not navigated to the Members page: ' + url);
+  // since 0.5.1 the Members page opens in the small run window: the person's own tab stays where it was
+  if (!/\/groups\/9\/?$/.test(url)) throw new Error('the person\'s tab was moved: ' + url);
   await dash.click('nav [data-view=results]'); await dash.waitForTimeout(500);
   const gm = await dash.$$eval('tbody tr', (r) => r.map((x) => x.innerText.replace(/\s+/g, ' ')));
   if (gm.length !== 2 || !/Ana Silva/.test(gm[0])) throw new Error('members rows: ' + JSON.stringify(gm));

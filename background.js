@@ -69,14 +69,18 @@ const waitLoaded = async (tabId) => {
 const hud = async (run, payload) => { if (run && run.originTabId != null) { try { await chrome.tabs.sendMessage(run.originTabId, { aurora: true, type: 'hud', runId: run.id, label: run.label, ...payload }); } catch (_) {} } };
 
 /** The work happens in a small window of its own: the user's tab stays exactly where it is, and Chrome keeps a visible window loading. */
+const raised = new Set(); // runs whose hidden window we already brought to the front once
 async function openWorker(url, originTabId) {
   const origin = await chrome.tabs.get(originTabId);
   let left, top;
-  try { const from = await chrome.windows.get(origin.windowId); left = Math.max(0, (from.left || 0) + 80); top = Math.max(0, (from.top || 0) + 80); } catch (_) {}
-  const w = await chrome.windows.create({ url, type: 'popup', focused: false, width: 820, height: 720, left, top });
+  // In front, at the right-hand side of your window. Chrome pauses a window that is completely covered by another one
+  // (Facebook / Instagram then stop loading), so the run's window must stay on top, or at least partly visible.
+  try { const from = await chrome.windows.get(origin.windowId); left = Math.max(0, (from.left || 0) + Math.max(0, (from.width || 1300) - 860)); top = Math.max(0, (from.top || 0) + 60); } catch (_) {}
+  let w;
+  try { w = await chrome.windows.create({ url, type: 'popup', focused: true, width: 820, height: 720, left, top }); }
+  catch (_) { w = await chrome.windows.create({ url, type: 'popup', focused: true, width: 820, height: 720 }); } // that spot is off the screen
   const tabId = w.tabs && w.tabs[0] && w.tabs[0].id;
   if (tabId == null) throw new Error('no tab in the new window');
-  try { await chrome.windows.update(origin.windowId, { focused: true }); } catch (_) {}
   await waitLoaded(tabId);
   return { tabId, windowId: w.id };
 }
@@ -112,7 +116,10 @@ async function startRun({ tabId, kind, opts, label, platform, goto }) {
   try { for (let i = 0; ; i++) { try { res = await chrome.tabs.sendMessage(workTab, { aurora: true, type: 'start', runId: run.id, kind, opts }); break; } catch (e) { if (i >= 8) throw e; await sleep(1000); } } }
   catch (e) { await logBg('error', 'cannot reach tab ' + workTab, String(e)); res = { ok: false, error: 'Could not reach the page. Reload the Facebook / Instagram / TikTok tab and try again.' }; }
   if (!res || !res.ok) { await closeWorker(run); await updateRun(run.id, { status: 'error', error: (res && res.error) || 'Failed to start', finishedAt: Date.now() }); return { ok: false, error: res && res.error }; }
-  hud(run, { state: 'start' });
+  // the first few runs: a reminder on the card, because a covered window is paused by Chrome
+  let tip = '';
+  if (run.windowId != null) { const n = (await get('windowTips', 0)) + 1; if (n <= 3) { tip = 'Tip: keep the small Aurora window visible. If it is covered or minimized, Chrome pauses it.'; await chrome.storage.local.set({ windowTips: n }); } }
+  hud(run, { state: 'start', tip });
   return { ok: true, runId: run.id };
 }
 
@@ -123,8 +130,28 @@ const deleteRun = (runId) => lock(async () => {
   await chrome.storage.local.remove('rows:' + runId);
 });
 
-chrome.runtime.onMessage.addListener((msg, _sender, send) => {
+/* Tester build only (content/tester.js is in the manifest): a panel on the page itself starts runs and reads results, for
+   browser-testing agents that cannot open the popup or dashboard. The store build never answers these messages. */
+const TESTER = (() => { try { return (chrome.runtime.getManifest().content_scripts || []).some((c) => (c.js || []).includes('content/tester.js')); } catch (_) { return false; } })();
+async function tester(msg, sender) {
+  const tabId = sender && sender.tab && sender.tab.id;
+  if (msg.type === 'tester:hello') return { worker: (await get('runs', [])).some((r) => r.tabId === tabId && r.windowId != null && ['running', 'paused'].includes(r.status)) };
+  if (msg.type === 'tester:start') return startRun({ ...msg, tabId });
+  if (msg.type === 'tester:result') {
+    await flush();
+    const runs = await get('runs', []);
+    const run = msg.runId ? runs.find((r) => r.id === msg.runId) : runs.find((r) => r.originTabId === tabId || r.tabId === tabId);
+    if (!run) return { run: null };
+    const rows = await get('rows:' + run.id, []);
+    const log = (await get('debugLog', [])).filter((e) => e.r === run.id || !e.r).slice(-80).map((e) => `${new Date(e.t).toISOString().slice(11, 19)} ${String(e.l || 'info').toUpperCase()} ${e.m}${e.d ? ' | ' + e.d : ''}`).join('\n');
+    return { run, rows: rows.slice(0, 3000), log };
+  }
+  return {};
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, send) => {
   (async () => {
+    if (TESTER && msg && /^tester:/.test(msg.type)) return send(await tester(msg, sender));
     switch (msg && msg.type) {
       case 'rows': { const b = buffers.get(msg.runId) || []; b.push(...msg.rows); buffers.set(msg.runId, b); scheduleFlush(); return send({}); }
       case 'log': { logBuf.push({ ...msg.entry, r: msg.runId }); scheduleFlush(); return send({}); }
@@ -137,6 +164,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, send) => {
         if (r && r.windowId != null) setTimeout(() => closeWorker(r), 1500);
         return;
       }
+      case 'hidden': { // the run's window got covered or minimized: bring it to the front once by itself, then leave it to the button on the card
+        const r = (await get('runs', [])).find((x) => x.id === msg.runId);
+        if (r && r.windowId != null) {
+          if (!raised.has(r.id)) { raised.add(r.id); try { await chrome.windows.update(r.windowId, { focused: true, state: 'normal' }); } catch (_) {} await logBg('info', 'run window was hidden — brought it to the front'); }
+          hud(r, { state: 'hidden', count: r.count || 0 });
+        }
+        return send({});
+      }
+      case 'showWorker': { const r = (await get('runs', [])).find((x) => x.id === msg.runId); if (r && r.windowId != null) { try { await chrome.windows.update(r.windowId, { focused: true, state: 'normal' }); } catch (_) {} } return send({ ok: true }); }
       case 'startRun': return send(await startRun(msg));
       case 'stopRun': { const r = (await get('runs', [])).find((x) => x.id === msg.runId); if (r) { try { await chrome.tabs.sendMessage(r.tabId, { aurora: true, type: 'stop' }); } catch (_) {} } return send({ ok: true }); }
       case 'pauseRun': { const r = (await get('runs', [])).find((x) => x.id === msg.runId); if (r) { try { await chrome.tabs.sendMessage(r.tabId, { aurora: true, type: 'pause', on: msg.on }); } catch (_) {} await updateRun(msg.runId, { status: msg.on ? 'paused' : 'running' }); } return send({ ok: true }); }

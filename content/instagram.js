@@ -22,9 +22,17 @@
   const ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   function shortcodeToId(sc) { let n = 0n; for (const ch of sc) n = n * 64n + BigInt(ALPHA.indexOf(ch)); return n.toString(); }
 
+  /** The hashtag a page shows: /explore/tags/<tag>/ or Instagram's newer search page /explore/search/keyword/?q=%23<tag>. */
+  function tagOf(u) {
+    const seg = u.pathname.split('/').filter(Boolean);
+    if (seg[0] === 'explore' && seg[1] === 'tags' && seg[2]) return decodeURIComponent(seg[2]);
+    if (seg[0] === 'explore' && seg[1] === 'search') { const q = (u.searchParams.get('q') || '').trim(); if (/^#[\p{L}\p{N}_]+$/u.test(q)) return q.slice(1); }
+    return '';
+  }
   function detect(u) {
     const seg = u.pathname.split('/').filter(Boolean);
-    if (seg[0] === 'explore' && seg[1] === 'tags') return { label: '#' + decodeURIComponent(seg[2] || ''), primary: 'hashtag', kinds: [{ id: 'hashtag', label: 'Hashtag posts' }] };
+    const tag = tagOf(u);
+    if (tag) return { label: '#' + tag, primary: 'hashtag', kinds: [{ id: 'hashtag', label: 'Hashtag posts' }] };
     if (['p', 'reel', 'tv'].includes(seg[0]) && seg[1]) return { label: 'Post / reel', primary: 'comments', kinds: [{ id: 'comments', label: 'All comments' }, { id: 'commenters', label: 'People who commented' }, { id: 'likers', label: 'People who liked' }, { id: 'post', label: 'This post (with media)' }] };
     if (seg[0] && !NOT_USER.test(seg[0])) {
       const k = [{ id: 'profile', label: 'Profile & business contact' }, { id: 'posts', label: 'Posts & reels' }, { id: 'followers', label: 'Followers' }, { id: 'following', label: 'Following' }, { id: 'audit', label: '✦ Health check (Aurora Audit)' }];
@@ -81,7 +89,7 @@
   }
   function safeAddr(j) { try { const a = typeof j === 'string' ? JSON.parse(j) : j; return [a.street_address, a.city_name, a.zip_code].filter(Boolean).join(', '); } catch (_) { return ''; } }
   function mapComment(c, postUrl) {
-    return { id: c.pk || c.id, author: c.user && c.user.username, authorName: c.user && c.user.full_name, authorUrl: c.user && c.user.username ? 'https://www.instagram.com/' + c.user.username + '/' : '', text: c.text, likes: c.comment_like_count, replies: c.child_comment_count, postedAt: c.created_at ? new Date(c.created_at * 1000).toISOString() : '', postUrl };
+    return { id: c.pk || c.id, author: c.user && c.user.username, authorName: c.user && c.user.full_name, authorUrl: c.user && c.user.username ? 'https://www.instagram.com/' + c.user.username + '/' : '', text: c.text || (c.giphy_media_info ? '[GIF]' : ''), likes: c.comment_like_count, replies: c.child_comment_count, postedAt: c.created_at ? new Date(c.created_at * 1000).toISOString() : '', postUrl };
   }
 
   /* ---------- tasks ---------- */
@@ -256,12 +264,25 @@
       for (const a of A.qa('a[href^="/"]', cur())) {
         const m = (a.getAttribute('href') || '').match(/^\/([\w.]+)\/?$/);
         if (!m || RESERVED_HANDLE.test(m[1]) || seen.has(m[1])) continue; seen.add(m[1]);
-        const row = a.parentElement.parentElement.parentElement || a;
-        const lines = (row.innerText || '').split('\n').map((x) => x.trim()).filter((x) => x && x !== m[1] && !/^(follow|following|remove|verified|message)$/i.test(x));
+        const row = listRow(a, cur());
+        const lines = (row.innerText || '').split('\n').map((x) => x.trim()).filter((x) => x && x !== m[1] && x !== '·' && !/^(follow|follow back|following|requested|remove|verified|message)$/i.test(x));
         added += ctx.emit({ id: m[1], username: m[1], name: lines[0] || '', profileUrl: 'https://www.instagram.com/' + m[1] + '/', avatar: (A.q('img', row) || {}).src || '' });
       }
       ctx.progress(); return added;
     }, { container: boxOf, patience: 6 });
+  }
+  /** The row of a people list that holds this link: climb until the element also holds the row's button (Follow / Remove) or a
+   *  second line of text, without reaching a box that holds other people's links too. */
+  function listRow(a, box) {
+    let el = a, best = a.parentElement || a;
+    for (let i = 0; i < 9 && el.parentElement && el.parentElement !== box; i++) {
+      const p = el.parentElement;
+      const others = A.qa('a[href^="/"]', p).some((b) => { const h = b.getAttribute('href') || ''; return /^\/[\w.]+\/?$/.test(h) && h.replace(/\//g, '') !== (a.getAttribute('href') || '').replace(/\//g, ''); });
+      if (others) break;
+      el = p; best = p;
+      if (A.q('button, [role="button"]', p) && (p.innerText || '').split('\n').filter((x) => x.trim()).length >= 2) break;
+    }
+    return best;
   }
   const listTask = (which) => async (ctx) => {
     try { await listDom(ctx, which); if (ctx.count() > 0 || ctx.stopped()) return; ctx.log('warn', which + ': dialog gave no rows — trying the API'); }
@@ -338,12 +359,12 @@
   }
   const igReady = () => { const hd = A.q('header'); return !!hd && /followers|posts/i.test(hd.innerText || '') && (A.meta('og:description') || PROFILES[currentUser().toLowerCase()]); };
   async function audit(ctx) { await A.runAudit(ctx, { platform: 'instagram', profile: auditProfile, posts: auditPosts, nPosts: 30, media: false, ready: igReady }); }
-  async function hashtag(ctx) { await gridDom(ctx, decodeURIComponent(location.pathname.split('/')[3] || '')); }
+  async function hashtag(ctx) { await gridDom(ctx, tagOf(new URL(location.href))); }
 
   A.register('instagram', {
     name: 'Instagram', hosts: /(^|\.)instagram\.com$/, detect,
     kinds: ['profile', 'posts', 'followers', 'following', 'comments', 'commenters', 'likers', 'post', 'hashtag', 'audit'],
     tasks: { profile, posts, followers: listTask('followers'), following: listTask('following'), comments, commenters, likers, post, hashtag, audit },
-    _test: { mapPost, mapProfile, mapComment, mapUserBrief, shortcodeToId, detect, mapStat },
+    _test: { mapPost, mapProfile, mapComment, mapUserBrief, shortcodeToId, detect, tagOf, mapStat },
   });
 })();

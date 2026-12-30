@@ -47,6 +47,7 @@
     if (!document.hidden) return false;
     A.log('warn', 'this tab is in the background — pausing (Chrome stops sites from loading more while a tab is hidden)');
     ctx.progress('Paused — this window is hidden or minimized. Show it (it can stay in the background beside your other windows) and Aurora continues by itself');
+    if (ctx.onHidden) setTimeout(() => ctx.onHidden(), 300); // after the progress note, so the card keeps its button
     await new Promise((res) => {
       let t;
       const f = () => { if (!document.hidden || ctx.stopped()) { document.removeEventListener('visibilitychange', f); clearInterval(t); res(); } };
